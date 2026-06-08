@@ -1,110 +1,125 @@
-from fastauth.repositories.base import IBaseRepository
-from fastauth.repositories.oauths import IOAuthRepository
-from fastauth.repositories.users import IUserRepository
-from fastauth.repositories.roles import IRoleRepository, IPermissionRepository
-from fastauth.models import M, UM, UOAM, OAM, RM, PM
-from fastauth.types import ID
-from typing import Generic, Any
+import uuid
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, or_
+from typing import Any, Generic, TypeVar
+
+from sqlalchemy.orm import selectinload
+from fastauth.types.generic import (
+    IdentityT,
+    SessionT,
+    UserT,
+    PK,
+    RoleT,
+    PermissionT,
+)
+from sqlalchemy import func, select, union_all
+
+T = TypeVar("T")
 
 
-class SQLAlchemyBaseRepository(Generic[M, ID], IBaseRepository[M, ID]):
-    async def get_by_pk(self, pk: ID, **kwargs) -> M | None:
-        return await self.session.get(self.model, pk)
-
-    async def get_by_field(self, field: str, value: Any, **kwargs) -> M | None:
-        qs = select(self.model).filter_by(**{field: value}).limit(1)
-        return await self.session.scalar(qs)
-
-    async def create(self, payload: dict[str, Any], **kwargs) -> M:
-        instance = self.model(**payload)
-        self.session.add(instance)
-        await self.session.commit()
-        await self.session.refresh(instance)
-        return instance
-
-    async def update(self, instance: M, payload: dict[str, Any], **kwargs) -> M:
-        for key, val in payload.items():
-            setattr(instance, key, val)
-        self.session.add(instance)
-        await self.session.commit()
-        await self.session.refresh(instance)
-        return instance
-
-    async def delete(self, instance: M, **kwargs) -> M:
-        await self.session.delete(self.model)
-        await self.session.commit()
-        return instance
-
-    async def get_many(self, **kwargs) -> list[M]:
-        pass
+class _SQLAlchemyRepo(Generic[T]):
+    model: type[T]
 
     def __init__(self, session: AsyncSession):
         self.session = session
 
 
-class SQLAlchemyUserRepository(
-    Generic[UM, ID], IUserRepository[UM, ID], SQLAlchemyBaseRepository[UM, ID]
-):
-    async def get_by_login_fields(
-        self, login_fields: list[str], value: Any
-    ) -> UM | None:
-        qs = (
-            select(self.model)
-            .where(or_(*[getattr(self.model, f) == value for f in login_fields]))
-            .limit(1)
-        )
-        return await self.session.scalar(qs)
-
-
-class SQLAlchemyOAuthRepository(
-    Generic[OAM, ID, UOAM],
-    IOAuthRepository[OAM, ID, UOAM],
-    SQLAlchemyBaseRepository[OAM, ID],
-):
-    async def create_and_add_to_user(self, user: UOAM, payload: dict[str, Any]) -> UOAM:
-        self.session.add(user)
+class _CreateMixin(_SQLAlchemyRepo[T], Generic[T]):
+    async def create(self, payload: dict[str, Any]) -> T:
         instance = self.model(**payload)
-        instance.user_id = user.id
         self.session.add(instance)
+        await self.session.flush()
+        await self.session.refresh(instance)
+        return instance
 
-        await self.session.commit()
-        await self.session.refresh(user)
-        return user
 
-    async def update_and_add_to_user(
-        self, user: UOAM, instance: OAM, payload: dict[str, Any]
-    ) -> UOAM:
-        for key, val in payload.items():
-            setattr(instance, key, val)
-        await self.session.commit()
-        await self.session.refresh(user)
-        return user
+class _UpdateMixin(_SQLAlchemyRepo[T], Generic[T]):
+    async def update(self, item: T, payload: dict[str, Any]) -> T:
+        for k, v in payload.items():
+            setattr(item, k, v)
+        await self.session.flush()
+        await self.session.refresh(item)
+        return item
 
-    async def get_user_by_oauth_account(
-        self, oauth_name: str, account_id: str
-    ) -> UOAM | None:
-        qs = (
-            select(self.user_model)
-            .join(self.model, self.model.user_id == self.user_model.id)
-            .where(self.model.oauth_name == oauth_name)
-            .where(self.model.account_id == account_id)
+
+class _RetrieveMixin(_SQLAlchemyRepo[T], Generic[T, PK]):
+    async def get(self, item_id: PK) -> T | None:
+        return await self.session.get(self.model, item_id)
+
+
+class _DeleteMixin(_SQLAlchemyRepo[T], Generic[T]):
+    async def delete(self, item: T) -> None:
+        await self.session.delete(item)
+        await self.session.flush()
+
+
+class SAUserRepository(
+    _CreateMixin[UserT],
+    _UpdateMixin[UserT],
+    _RetrieveMixin[UserT, PK],
+    Generic[UserT, PK],
+):
+    async def get_by_field(self, field: str, value: Any) -> UserT | None:
+        q = select(self.model).filter_by(**{field: value})
+        return await self.session.scalar(q)
+
+
+class SASessionRepository(
+    _RetrieveMixin[SessionT, uuid.UUID], _CreateMixin[SessionT], Generic[SessionT]
+):
+    async def revoke(self, session_id: uuid.UUID) -> None:
+        session = await self.session.get(self.model, session_id)
+        if session is not None:
+            session.is_active = False
+            await self.session.flush()
+
+
+class SAIdentityRepository(
+    _RetrieveMixin[IdentityT, uuid.UUID],
+    _CreateMixin[IdentityT],
+    _UpdateMixin[IdentityT],
+    _DeleteMixin[IdentityT],
+    Generic[IdentityT, PK],
+):
+    async def get_by_provider(
+        self, provider: str, provider_user_id: str
+    ) -> IdentityT | None:
+        q = select(self.model).filter_by(
+            provider=provider, provider_user_id=provider_user_id
         )
-        res = await self.session.execute(qs)
-        return res.unique().scalar_one_or_none()
+        return await self.session.scalar(q)
+
+    async def list_for_user(self, user_id: PK) -> list[IdentityT]:
+        qs = select(self.model).filter_by(user_id=user_id)
+        return list((await self.session.scalars(qs)).all())
+
+    async def count_for_user(self, user_id: PK) -> int:
+        qs = select(func.count()).select_from(self.model).filter_by(user_id=user_id)
+        return int(await self.session.scalar(qs) or 0)
 
 
-class SQLAlchemyRoleRepository(
-    Generic[RM, ID], IRoleRepository[RM, ID], SQLAlchemyBaseRepository[RM, ID]
+class SARoleRepository(_SQLAlchemyRepo[RoleT], Generic[UserT, PK, RoleT]):
+    user_model: type[UserT]
+
+    async def roles_for(self, user_id: PK) -> list[RoleT]:
+        q = (
+            select(self.model)
+            .join(self.user_model.roles)  # type: ignore
+            .where(self.user_model.id == user_id)  # type: ignore
+        )
+        return list((await self.session.scalars(q)).unique().all())
+
+
+class SAPermissionRepository(
+    _SQLAlchemyRepo[PermissionT], Generic[UserT, PK, RoleT, PermissionT]
 ):
-    async def get_roles_by_list(self, roles: list[str]) -> list[RM]:
-        qs = select(self.model).where(self.model.name.in_(roles))
-        result = await self.session.scalars(qs)
-        return result.all()
+    user_model: type[UserT]
+    role_model: type[RoleT]
 
+    async def permissions_for(self, user_id: PK) -> set[str]:
+        stmt = select(self.user_model).where(self.user_model.id == user_id).options(
+            selectinload(self.user_model.roles).selectinload(self.role_model.permissions),
+            selectinload(self.user_model.extra_permissions)
+        )
+        user = await self.session.scalar(stmt)
+        return {p.code for p in user.extra_permissions} | {p.code for role in user.roles for p in role.permissions}
 
-class SQLAlchemyPermissionRepository(
-    Generic[PM, ID], IPermissionRepository[PM, ID], SQLAlchemyBaseRepository[PM, ID]
-):
-    pass

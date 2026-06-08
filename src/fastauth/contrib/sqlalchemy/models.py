@@ -1,140 +1,140 @@
+from datetime import datetime
+from typing import TYPE_CHECKING, Any, Generic
 import uuid
+from sqlalchemy.orm import Mapped, declared_attr, mapped_column, relationship
+from sqlalchemy import (
+    BigInteger,
+    ForeignKey,
+    PrimaryKeyConstraint,
+    func,
+    Index,
+    UniqueConstraint,
+    JSON
+)
+from fastauth.types.generic import PK, PermissionT, RoleT
 
-from fastauth.models import IPermission, PM, RM, OAM
-from fastauth.types import ID
-from typing import Generic, TYPE_CHECKING, TypeVar
-from sqlalchemy.orm import Mapped, mapped_column, relationship, declared_attr
-from sqlalchemy import String, Boolean, UniqueConstraint, ForeignKey, Integer
-from fastauth.contrib.sqlalchemy._generic import GUID
 
-RID = TypeVar("RID")
-PID = TypeVar("PID")
-
-
-class BaseUserModel(Generic[ID]):
+class BaseUserMixin(Generic[PK]):
     __tablename__ = "users"
     __abstract__ = True
 
     if TYPE_CHECKING:
-        id: ID
-        email: str
-        is_active: bool
-        is_verified: bool
-        hashed_password: str
-    else:
-        id: Mapped[ID] = mapped_column(primary_key=True)
-        email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
-        hashed_password: Mapped[str] = mapped_column(String(255))
-        is_active: Mapped[bool] = mapped_column(Boolean, default=True)
-        is_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+        id: PK
 
 
-class BaseUUIDUserModel(BaseUserModel[uuid.UUID]):
-    id: Mapped[uuid.UUID] = mapped_column(GUID, primary_key=True, default=uuid.uuid4)
-
-
-class BasePermissionModel(Generic[ID]):
-    __tablename__ = "permissions"
+class BaseUUIDUserMixin(BaseUserMixin[uuid.UUID]):
     __abstract__ = True
-
-    if TYPE_CHECKING:
-        id: ID
-        name: str | None
-        description: str | None
-        action: str
-        resource: str
-    else:
-        id: Mapped[ID] = mapped_column(primary_key=True)
-        name: Mapped[str | None]
-        description: Mapped[str | None]
-        action: Mapped[str] = mapped_column(String(255))
-        resource: Mapped[str] = mapped_column(String(255))
-
-    __table_args__ = (
-        UniqueConstraint("resource", "action", name="uq_resource_action"),
-    )
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)  # type: ignore
 
 
-class BaseRoleModel(Generic[ID, PM]):
-    __tablename__ = "roles"
+class BaseIntUserMixin(BaseUserMixin[int]):
     __abstract__ = True
-    if TYPE_CHECKING:
-        id: ID
-        name: str
-        permissions: list[IPermission]
-    else:
-        id: Mapped[ID] = mapped_column(primary_key=True)
-        name: Mapped[str] = mapped_column(String(255), unique=True, index=True)
-
-        @declared_attr
-        def permissions(self) -> Mapped[list[PM]]:
-            return relationship(secondary="role_permission_rel", lazy="selectin")
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, default=0)  # type: ignore
 
 
-class BaseIntRoleModel(BaseRoleModel[int, PM]):
-    id: Mapped[int] = mapped_column(Integer, autoincrement=True, primary_key=True)
-
-
-class BaseIntPermissionModel(BasePermissionModel[int]):
-    id: Mapped[int] = mapped_column(Integer, autoincrement=True, primary_key=True)
-
-
-class BaseRolePermissionRel(Generic[RID, PID]):
-    __tablename__ = "role_permission_rel"
-    role_id: Mapped[RID] = mapped_column(ForeignKey("roles.id"), primary_key=True)
-    permission_id: Mapped[PID] = mapped_column(
-        ForeignKey("permissions.id"), primary_key=True
-    )
-
-
-class BaseUserRoleRel(Generic[ID, RID]):
-    __tablename__ = "user_role_rel"
-    user_id: Mapped[ID] = mapped_column(ForeignKey("users.id"), primary_key=True)
-    role_id: Mapped[RID] = mapped_column(ForeignKey("roles.id"), primary_key=True)
-
-
-class BaseOAuthAccount(Generic[ID]):
-    __tablename__ = "oauth_accounts"
-    if TYPE_CHECKING:
-        id: ID
-        oauth_name: str
-        access_token: str
-        expires_at: int | None
-        refresh_token: str | None
-        account_id: str
-        account_email: str
-    else:
-        id: Mapped[ID] = mapped_column(primary_key=True)
-        oauth_name: Mapped[str] = mapped_column(String(255), index=True)
-        account_id: Mapped[str] = mapped_column(String(255), index=True)
-        account_email: Mapped[str] = mapped_column(String(255), index=True)
-        access_token: Mapped[str]
-        refresh_token: Mapped[str | None]
-        expires_at: Mapped[int | None]
-
-    @declared_attr
-    def user_id(self) -> Mapped[ID]:
-        return mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
-
-
-class BaseUUIDOAuthAccount(BaseOAuthAccount[uuid.UUID]):
-    id: Mapped[uuid.UUID] = mapped_column(GUID, primary_key=True, default=uuid.uuid4)
+class RelatedUUIDUserMixin:
     user_id: Mapped[uuid.UUID] = mapped_column(
-        GUID, ForeignKey("users.id", ondelete="CASCADE")
+        ForeignKey("users.id", ondelete="CASCADE")
     )
 
 
-class RBACMixin(Generic[RM]):
-    __abstract__ = True
-
-    @declared_attr
-    def roles(self) -> Mapped[list[RM]]:
-        return relationship(secondary="user_role_rel", lazy="selectin")
+class RelatedIntUserMixin:
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
 
 
-class OAuthMixin(Generic[OAM]):
-    __abstract__ = True
-    
-    @declared_attr
-    def oauth_accounts(self) -> Mapped[list[OAM]]:
-        return relationship(lazy="selectin")
+class RBACUserMixin(Generic[PK, RoleT, PermissionT]):
+    if TYPE_CHECKING:
+        roles: list[RoleT]
+        extra_permissions: list[PermissionT]
+
+
+class BaseSessionMixin(Generic[PK]):
+    __tablename__ = "auth_sessions"
+
+    if TYPE_CHECKING:
+        id: uuid.UUID
+        user_id: PK
+        expires_at: datetime | None
+        created_at: datetime
+        is_active: bool
+    else:
+        id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)  # type: ignore
+        expires_at: Mapped[datetime | None] = mapped_column()
+        created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+        is_active: Mapped[bool] = mapped_column(default=True)
+
+
+class BaseRoleMixin:
+    __tablename__ = "auth_roles"
+
+    if TYPE_CHECKING:
+        id: uuid.UUID
+        name: str
+        permissions: list[BasePermissionMixin]
+    else:
+        id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)  # type: ignore
+        name: Mapped[str] = mapped_column(unique=True, index=True)
+
+
+
+class BasePermissionMixin:
+    __tablename__ = "auth_permissions"
+
+    if TYPE_CHECKING:
+        code: str
+    else:
+        code: Mapped[str] = mapped_column(primary_key=True)
+
+
+class BaseRolePermissionRelMixin:
+    __tablename__ = "auth_role_permission_rel"
+    role_id: Mapped[int] = mapped_column(
+        ForeignKey("auth_roles.id", ondelete="CASCADE"), primary_key=True
+    )
+    permission_id: Mapped[int] = mapped_column(
+        ForeignKey("auth_permissions.code", ondelete="CASCADE"), primary_key=True
+    )
+
+
+class BaseUserRoleRelMixin(Generic[PK]):
+    __tablename__ = "auth_user_role_rel"
+    __table_args__ = (PrimaryKeyConstraint("role_id", "user_id", name="pk_user_role_rel"),)
+    role_id: Mapped[int] = mapped_column(
+        ForeignKey("auth_roles.id", ondelete="CASCADE"), primary_key=True
+    )
+    if TYPE_CHECKING:
+        user_id: PK
+
+
+class BaseUserExtraPermissionMixin(Generic[PK]):
+    __tablename__ = "auth_user_extra_permission_rel"
+    __table_args__ = (PrimaryKeyConstraint(
+        "permission_id", "user_id", name="pk_user_extra_perm_rel"
+    ),)
+    permission_id: Mapped[int] = mapped_column(
+        ForeignKey("auth_permissions.code", ondelete="CASCADE"), primary_key=True
+    )
+    if TYPE_CHECKING:
+        user_id: PK
+
+
+class BaseIdentityMixin(Generic[PK]):
+    __tablename__ = "auth_identities"
+    __table_args__ = (
+        UniqueConstraint("provider", "provider_user_id", name="uq_identity"),
+        Index("idx_identity", "provider", "provider_user_id"),
+    )
+
+    if TYPE_CHECKING:
+        id: uuid.UUID
+        user_id: PK
+        provider: str
+        provider_user_id: str
+        meta_data: dict[str, Any]
+        created_at: datetime
+    else:
+        id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+        provider: Mapped[str]
+        provider_user_id: Mapped[str]
+        meta_data: Mapped[dict] = mapped_column(JSON, default=dict)
+        created_at: Mapped[datetime] = mapped_column(server_default=func.now())

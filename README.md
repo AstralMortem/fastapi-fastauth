@@ -4,7 +4,7 @@
 </p>
 
 <p align="center">
-    <em>Ready-to-use customizable solution for FastAPI with Authentication, Authorization(RBAC) and OAuth2 support</em>
+    <em>Ready-to-use customizable solution for FastAPI with Authentication, Authorization(RBAC) and MultiProvider support</em>
 </p>
 
 ---
@@ -25,18 +25,26 @@ Highly inspired by [FastAPI Users](https://github.com/fastapi-users/fastapi-user
 * **Source Code**: <https://github.com/AstralMortem/fastapi-fastauth>
 ---
 
+## V1.0 -> v2.0
+
+### fastapi-fastauth v1.0 is deprecated and will not be supported, if you need old code, go to [v1.0 branch](https://github.com/AstralMortem/fastapi-fastauth/tree/v1.0)!!!
+
+
+
 ## Features
 
 * [x] Authentication:
-    * [x] Access and Refresh Token Dependencies
-    * [x] Different Token Strategy(JWT, Redis, Database)
-    * [x] Different Token locations(Header, Cookie, Query, etc.)
+    * [x] Access and Refresh Token Dependencies with separated store strategy for each(JWT, Redis, Database)
+    * [x] Different Auth providers(Password, OAuth2, MagicLink and own, just extend `BaseAuthProvider` class)
+    * [x] Different Token Transports(Header, Cookie, Query)
+    * [x] Server sessions support
 * [x] Authorization:
-    * [x] Roles and Permission support
-    * [x] OAuth2 support
-* [x] User Management:
-    * [x] User Model protocol
-    * [x] Service-Repository pattern for flexible customization
+    * [x] Roles and Permission support(RBAC)
+    * [] Policies support (ABAC)
+* [x] DB Management:
+    * [x] Multi layered Service-Repository architecture
+    * [x] Ready to use ORM model mixins
+    * [x] Ready to use ORM repositories mixins
     * [x] Popular ORM support:
         * [x] SQLAlchemy support
         * [ ] Beanie

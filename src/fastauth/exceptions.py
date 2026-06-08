@@ -1,43 +1,97 @@
-from fastapi import FastAPI, Request
-from starlette import status as status
+from typing import Any, Self
+from fastapi import FastAPI, Request, status as status
 from fastapi.responses import JSONResponse
 
 
-class FastAuthException(Exception):
+
+class FastAuthError(Exception):
+    status_code: int = status.HTTP_500_INTERNAL_SERVER_ERROR
+    message: str | dict | None = None
+
     def __init__(
         self,
-        code: int,
-        title: str,
-        message: str | None = None,
-        debug: Exception | None = None,
-        headers: dict | None = None,
+        message: str | dict | None = None,
+        title: str | None = None,
+        headers: dict[str, Any] | None = None,
     ):
-        self.code = code
-        self.title = title
-        self.message = message
-        self.debug = str(debug) if debug is not None else None
-        self.headers = headers or {}
+        if title is None:
+            self.title = self.__extract_title(self.status_code)
+        else:
+            self.title = title
 
-    def to_response(self, debug: bool = False):
-        payload = {
-            "code": self.code,
+        self.message = message or self.__class__.message
+        self.headers = headers
+        return super().__init__(f"[{self.status_code}] {self.title} \n{self.message}")
+
+    def to_dict(self):
+        return {
+            "status_code": self.status_code,
             "title": self.title,
             "message": self.message,
-            "debug": self.debug if debug else None,
         }
+
+    def to_response(self):
         return JSONResponse(
-            status_code=self.code, content=payload, headers=self.headers
+            content=self.to_dict(), status_code=self.status_code, headers=self.headers
         )
 
+    def __extract_title(self, code: int):
+        for name, value in vars(status).items():
+            if name.startswith("HTTP_") and value == code:
+                res = name.replace("HTTP_", "").replace("_", " ").lower().title()
+                if res[:3].isdigit():
+                    res = res[3:].strip()  # remove digits
+                return res
+        return None
 
-def set_exception_handler(app: FastAPI, debug: bool = False):
-    @app.exception_handler(FastAuthException)
-    async def set_exception_handler(
-        request: Request, exc: FastAuthException
-    ) -> JSONResponse:
-        return exc.to_response(debug)
-
-    return app
+    @classmethod
+    def register(cls, app: FastAPI):
+        @app.exception_handler(cls)
+        async def _(req: Request, exc: Self):
+            return exc.to_response()
 
 
-__all__ = ["FastAuthException", "status", "set_exception_handler"]
+class AuthenticationError(FastAuthError):
+    status_code = status.HTTP_401_UNAUTHORIZED
+    message = "Authentication error"
+
+
+class AuthorizationError(FastAuthError):
+    status_code = status.HTTP_403_FORBIDDEN
+    message = "Access denied"
+
+
+class UserNotFound(AuthenticationError):
+    message = "User not found"
+
+
+class BadRequest(FastAuthError):
+    status_code = status.HTTP_400_BAD_REQUEST
+
+
+class NotFound(FastAuthError):
+    status_code = status.HTTP_400_BAD_REQUEST
+    message = "Resource not exist"
+
+
+class TokenRevoked(AuthenticationError):
+    pass
+
+
+class SessionRevoked(AuthenticationError):
+    pass
+
+
+class InvalidToken(AuthenticationError):
+    pass
+
+
+class TokenExpired(InvalidToken):
+    message = "Token expired"
+
+
+class DisabledFeature(FastAuthError):
+    status_code = status.HTTP_501_NOT_IMPLEMENTED
+
+    def __init__(self, message: str):
+        super().__init__(message, "Feature not implemented or disabled in Config")

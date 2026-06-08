@@ -1,4 +1,5 @@
-from fastauth.fastauth import FastAuth
-from fastauth.settings import FastAuthSettings
+from .manager import FastAuth
+from .conf import BaseFastAuthSettings
+from .service import BaseAuthService
 
-__all__ = ["FastAuth", "FastAuthSettings"]
+__all__ = ("FastAuth", "BaseFastAuthSettings", "BaseAuthService")
