@@ -1,9 +1,8 @@
 from fastapi import Request, Response
 from fastapi.security import HTTPBearer
-from ..types.transport import BaseTokenTransport
 
 
-class BearerTransport(BaseTokenTransport):
+class BearerTransport:
     def __init__(self):
         self._token = HTTPBearer(auto_error=False)
 
@@ -12,9 +11,3 @@ class BearerTransport(BaseTokenTransport):
         if credentials is None:
             return None
         return credentials.credentials
-
-    async def attach(self, response: Response, token: str) -> Response:
-        return response
-
-    async def clear(self, response: Response) -> Response:
-        return response

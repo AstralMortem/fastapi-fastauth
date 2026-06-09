@@ -6,12 +6,13 @@ from sqlalchemy import (
     BigInteger,
     ForeignKey,
     PrimaryKeyConstraint,
+    ForeignKeyConstraint,
     func,
     Index,
     UniqueConstraint,
-    JSON
+    JSON,
 )
-from fastauth.types.generic import PK, PermissionT, RoleT
+from fastauth.core.entities import PK, PermissionT, RoleT
 
 
 class BaseUserMixin(Generic[PK]):
@@ -29,7 +30,9 @@ class BaseUUIDUserMixin(BaseUserMixin[uuid.UUID]):
 
 class BaseIntUserMixin(BaseUserMixin[int]):
     __abstract__ = True
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, default=0)  # type: ignore
+    id: Mapped[int] = mapped_column(
+        BigInteger, primary_key=True, autoincrement=True, default=0
+    )  # type: ignore
 
 
 class RelatedUUIDUserMixin:
@@ -70,11 +73,10 @@ class BaseRoleMixin:
     if TYPE_CHECKING:
         id: uuid.UUID
         name: str
-        permissions: list[BasePermissionMixin]
+        permissions: list["BasePermissionMixin"]
     else:
         id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)  # type: ignore
         name: Mapped[str] = mapped_column(unique=True, index=True)
-
 
 
 class BasePermissionMixin:
@@ -91,14 +93,16 @@ class BaseRolePermissionRelMixin:
     role_id: Mapped[int] = mapped_column(
         ForeignKey("auth_roles.id", ondelete="CASCADE"), primary_key=True
     )
-    permission_id: Mapped[int] = mapped_column(
+    permission_id: Mapped[str] = mapped_column(
         ForeignKey("auth_permissions.code", ondelete="CASCADE"), primary_key=True
     )
 
 
 class BaseUserRoleRelMixin(Generic[PK]):
     __tablename__ = "auth_user_role_rel"
-    __table_args__ = (PrimaryKeyConstraint("role_id", "user_id", name="pk_user_role_rel"),)
+    __table_args__ = (
+        PrimaryKeyConstraint("role_id", "user_id", name="pk_user_role_rel"),
+    )
     role_id: Mapped[int] = mapped_column(
         ForeignKey("auth_roles.id", ondelete="CASCADE"), primary_key=True
     )
@@ -108,10 +112,11 @@ class BaseUserRoleRelMixin(Generic[PK]):
 
 class BaseUserExtraPermissionMixin(Generic[PK]):
     __tablename__ = "auth_user_extra_permission_rel"
-    __table_args__ = (PrimaryKeyConstraint(
-        "permission_id", "user_id", name="pk_user_extra_perm_rel"
-    ),)
-    permission_id: Mapped[int] = mapped_column(
+    __table_args__ = (
+        PrimaryKeyConstraint("permission_id", "user_id", name="pk_user_extra_perm_rel"),
+        ForeignKeyConstraint(["user_id"], ["users.id"]),
+    )
+    permission_id: Mapped[str] = mapped_column(
         ForeignKey("auth_permissions.code", ondelete="CASCADE"), primary_key=True
     )
     if TYPE_CHECKING:
@@ -138,3 +143,19 @@ class BaseIdentityMixin(Generic[PK]):
         provider_user_id: Mapped[str]
         meta_data: Mapped[dict] = mapped_column(JSON, default=dict)
         created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+
+class BaseTokenMixin(Generic[PK]):
+    __tablename__ = "auth_tokens"
+    if TYPE_CHECKING:
+        id: uuid.UUID
+        token_hash: str
+        user_id: PK
+        session_id: uuid.UUID | None
+        is_active: bool
+    else:
+        id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+        token_hash: Mapped[str] = mapped_column(unique=True, index=True)
+        session_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("auth_sessions.id", ondelete="SET NULL"))
+        is_active: Mapped[bool] = mapped_column(default=True)

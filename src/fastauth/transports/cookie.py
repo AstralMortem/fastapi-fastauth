@@ -1,10 +1,9 @@
 from fastapi import Request, Response
 from ..conf import CookieSettings
-from ..types.transport import BaseTokenTransport
 from fastapi.security import APIKeyCookie
 
 
-class CookieTransport(BaseTokenTransport):
+class CookieTransport:
     def __init__(
         self,
         cookie_config: CookieSettings,
@@ -31,8 +30,6 @@ class CookieTransport(BaseTokenTransport):
             samesite=self.config.SAMESITE,
             partitioned=self.config.PARTIONED,
         )
-        return response
 
     async def clear(self, response: Response):
         response.delete_cookie(key=self._cookie_name)
-        return response

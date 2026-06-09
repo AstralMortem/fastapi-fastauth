@@ -2,6 +2,7 @@ from fastauth.services import BaseAuthService
 from fastapi import Depends
 from typing import Annotated
 
+
 class AuthService(BaseAuthService):
     pass
 

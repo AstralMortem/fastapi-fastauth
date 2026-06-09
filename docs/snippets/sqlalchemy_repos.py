@@ -8,7 +8,6 @@ from fastauth.contrib.sqlalchemy import (
 import uuid
 
 
-
 class UserRepository(SQLAlchemyUserRepository[User, uuid.UUID]):
     model = User
 
@@ -21,11 +20,13 @@ class OAuthRepository(SQLAlchemyOAuthRepository[OAuthAccount, uuid.UUID, User]):
     model = OAuthAccount
     user_model = User
 
+
 # --8<-- [end:repos]
 
 # --8<-- [start:deps]
 from fastapi import Depends
 from typing import Annotated
+
 
 async def get_user_repository(session: SessionDep):
     return UserRepository(session)

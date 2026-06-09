@@ -4,33 +4,39 @@ from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings
 
 
-class OAuthProviderSetting(BaseSettings):
-    CLIENT_ID: str
-    CLIENT_SECRET: SecretStr
-    INCLUDE_FIELDS_IN_METADATA: list[str] = Field(default_factory=list)
+class JWTSettings(BaseSettings):
+    JWT_SECRET_KEY: SecretStr
+    JWT_ALGORITHM: str = "HS256"
+    ACCESS_LIFETIME: int = 60 * 15
+    REFRESH_LIFETIME: int = 60 * 60 * 24
+
+
+class RedisSettings(BaseSettings):  # only if redis strategy used
+    TOKEN_MAX_AGE: int = 60 * 60 * 15
+    KEY_PREFIX: str = "token:"
 
 
 class CookieSettings(BaseSettings):
+    NAME: str = "access_token"
     MAX_AGE: int = 0
-    PATH: str = "/"
-    DOMAIN: str | None = None
     SECURE: bool = True
-    HTTPONLY: bool = False
-    SAMESITE: Literal["lax", "none", "strict"] = "lax"
-    PARTIONED: bool = False
+    HTTPONLY: bool = True
+    SAMESITE: Literal["lax", "strict", "none"] = "lax"
 
 
-class BaseFastAuthSettings(BaseSettings):
-    USER_LOGIN_FIELD_NAME: str = "email"
-    USER_PASSWORD_FIELD_NAME: str = "hashed_password"
+class OAuthProviderSettings(BaseSettings):
+    CLIENT_ID: str
+    CLIENT_SECRET: SecretStr
+    REDIRECT_URI: str 
+    INCLUDE_FIELDS: list[str] = []
+
+
+class FastAuthSettings(BaseSettings):
+    jwt: JWTSettings | None = None
+    cookie: CookieSettings | None = None
+    oauth: dict[str, OAuthProviderSettings] = {}
+
     AUTOREGISTER_USER: bool = False
-
-    OAUTH_PROVIDERS: dict[str, OAuthProviderSetting] = Field(default_factory=dict)
-    COOKIE: CookieSettings | None = Field(default_factory=CookieSettings)
-
-    JWT_SECRET_KEY: SecretStr | None = None
-    JWT_ALGORITHM: str = "HS256"
-
-    ACCESS_TOKEN_LIFETIME: int = 60 * 15
-    REFRESH_TOKEN_LIFETIME: int = 60 * 60 * 24
-    REDIS_TOKEN_MAX_AGE: int = 60 * 60 * 15
+    USER_LOGIN_FIELD: str = "email"
+    USER_PASSWORD_FIELD: str = "hashed_password"
+    STATE_TOKEN_LIFETIME: int = 60 * 10

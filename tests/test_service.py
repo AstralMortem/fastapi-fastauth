@@ -316,8 +316,6 @@ async def test_issue_tokens(service):
     assert service._refresh.strategy.create.await_count == 1
 
 
-
-
 # --------------------------------------------------
 # refresh
 # --------------------------------------------------

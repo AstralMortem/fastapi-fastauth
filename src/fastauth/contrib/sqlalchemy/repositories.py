@@ -3,7 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Any, Generic, TypeVar
 
 from sqlalchemy.orm import selectinload
-from fastauth.types.generic import (
+from fastauth.core.entities import (
     IdentityT,
     SessionT,
     UserT,
@@ -11,7 +11,8 @@ from fastauth.types.generic import (
     RoleT,
     PermissionT,
 )
-from sqlalchemy import func, select, union_all
+from sqlalchemy import func, select
+from .models import BaseTokenMixin
 
 T = TypeVar("T")
 
@@ -45,6 +46,10 @@ class _RetrieveMixin(_SQLAlchemyRepo[T], Generic[T, PK]):
     async def get(self, item_id: PK) -> T | None:
         return await self.session.get(self.model, item_id)
 
+    async def get_by_field(self, field: str, value: Any) -> UserT | None:
+            q = select(self.model).filter_by(**{field: value})
+            return await self.session.scalar(q)
+
 
 class _DeleteMixin(_SQLAlchemyRepo[T], Generic[T]):
     async def delete(self, item: T) -> None:
@@ -58,19 +63,22 @@ class SAUserRepository(
     _RetrieveMixin[UserT, PK],
     Generic[UserT, PK],
 ):
-    async def get_by_field(self, field: str, value: Any) -> UserT | None:
-        q = select(self.model).filter_by(**{field: value})
-        return await self.session.scalar(q)
+    pass
+    
 
 
 class SASessionRepository(
-    _RetrieveMixin[SessionT, uuid.UUID], _CreateMixin[SessionT], Generic[SessionT]
+    _RetrieveMixin[SessionT, uuid.UUID], _CreateMixin[SessionT], Generic[SessionT, PK]
 ):
     async def revoke(self, session_id: uuid.UUID) -> None:
         session = await self.session.get(self.model, session_id)
         if session is not None:
             session.is_active = False
             await self.session.flush()
+
+    async def list_for_user(self, user_id: PK) -> list[SessionT]:
+        qs = select(self.model).filter_by(user_id=user_id, is_active=True)
+        return await self.session.scalars(qs)
 
 
 class SAIdentityRepository(
@@ -89,8 +97,8 @@ class SAIdentityRepository(
         return await self.session.scalar(q)
 
     async def list_for_user(self, user_id: PK) -> list[IdentityT]:
-        qs = select(self.model).filter_by(user_id=user_id)
-        return list((await self.session.scalars(qs)).all())
+        qs = select(self.model).filter_by(user_id=user_id, is_active=True)
+        return await self.session.scalars(qs).all()
 
     async def count_for_user(self, user_id: PK) -> int:
         qs = select(func.count()).select_from(self.model).filter_by(user_id=user_id)
@@ -100,13 +108,18 @@ class SAIdentityRepository(
 class SARoleRepository(_SQLAlchemyRepo[RoleT], Generic[UserT, PK, RoleT]):
     user_model: type[UserT]
 
-    async def roles_for(self, user_id: PK) -> list[RoleT]:
+    def __init_subclass__(cls, **kw):
+        super().__init_subclass__(**kw)
+        if not hasattr(cls, "user_model"):
+            raise TypeError(f"{cls.__name__} must define 'user_model' field")
+
+    async def roles_for(self, user_id: PK) -> frozenset[str]:
         q = (
-            select(self.model)
+            select(self.model.name)
             .join(self.user_model.roles)  # type: ignore
             .where(self.user_model.id == user_id)  # type: ignore
         )
-        return list((await self.session.scalars(q)).unique().all())
+        return frozenset((await self.session.scalars(q)).unique().all())
 
 
 class SAPermissionRepository(
@@ -115,11 +128,29 @@ class SAPermissionRepository(
     user_model: type[UserT]
     role_model: type[RoleT]
 
-    async def permissions_for(self, user_id: PK) -> set[str]:
-        stmt = select(self.user_model).where(self.user_model.id == user_id).options(
-            selectinload(self.user_model.roles).selectinload(self.role_model.permissions),
-            selectinload(self.user_model.extra_permissions)
+    def __init_subclass__(cls, **kw):
+        super().__init_subclass__(**kw)
+        for f in ["user_model", "role_model"]:
+            if not hasattr(cls, f):
+                raise TypeError(f"{cls.__name__} must define '{f}' field")
+
+    async def permissions_for(self, user_id: PK) -> frozenset[str]:
+        stmt = (
+            select(self.user_model)
+            .where(self.user_model.id == user_id)
+            .options(
+                selectinload(self.user_model.roles).selectinload(
+                    self.role_model.permissions
+                ),
+                selectinload(self.user_model.extra_permissions),
+            )
         )
         user = await self.session.scalar(stmt)
-        return {p.code for p in user.extra_permissions} | {p.code for role in user.roles for p in role.permissions}
+        return frozenset(p.code for p in user.extra_permissions) | frozenset(p.code for role in user.roles for p in role.permissions)
 
+
+class SATokenRepository(
+    _CreateMixin[BaseTokenMixin], _RetrieveMixin[BaseTokenMixin, uuid.UUID], 
+):
+    async def get_by_token_hash(self, token_hash: str):
+        return await self.get_by_field("token_hash", token_hash)

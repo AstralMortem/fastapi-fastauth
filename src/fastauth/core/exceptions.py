@@ -3,7 +3,6 @@ from fastapi import FastAPI, Request, status as status
 from fastapi.responses import JSONResponse
 
 
-
 class FastAuthError(Exception):
     status_code: int = status.HTTP_500_INTERNAL_SERVER_ERROR
     message: str | dict | None = None
@@ -61,10 +60,6 @@ class AuthorizationError(FastAuthError):
     message = "Access denied"
 
 
-class UserNotFound(AuthenticationError):
-    message = "User not found"
-
-
 class BadRequest(FastAuthError):
     status_code = status.HTTP_400_BAD_REQUEST
 
@@ -72,6 +67,14 @@ class BadRequest(FastAuthError):
 class NotFound(FastAuthError):
     status_code = status.HTTP_400_BAD_REQUEST
     message = "Resource not exist"
+
+
+class UserNotFound(NotFound):
+    message = "User not found"
+
+
+class IdentityNotFound(NotFound):
+    message = "Identity not found"
 
 
 class TokenRevoked(AuthenticationError):

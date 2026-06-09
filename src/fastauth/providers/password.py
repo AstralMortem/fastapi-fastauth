@@ -1,12 +1,9 @@
 from typing import Generic, Protocol
-
-from ..conf import BaseFastAuthSettings
-from ..types.provider import BaseAuthProvider
-from ..types.generic import UserT, PK
-from ..types.dto import IdentityData
-from ..utils.passwords import BasePassworHasher, Argon2Hasher
-from ..types.repositories import UserRepository
-from ..exceptions import UserNotFound, BadRequest
+from ..core.entities import UserT, PK
+from ..utils.passwords import Argon2Hasher, BasePassworHasher
+from ..ports.repositories import UserRepository
+from ..core.identity import IdentityData
+from ..core.exceptions import AuthenticationError, BadRequest, UserNotFound
 
 
 class PasswordCredentials(Protocol):
@@ -14,40 +11,47 @@ class PasswordCredentials(Protocol):
     password: str
 
 
-class PasswordProvider(BaseAuthProvider, Generic[UserT, PK]):
+class PasswordProvider(Generic[UserT, PK]):
     provider_name = "password"
 
     def __init__(
         self,
-        config: BaseFastAuthSettings,
         user_repo: UserRepository[UserT, PK],
         hasher: BasePassworHasher = Argon2Hasher(),
+        *,
+        login_field: str = "email",
+        password_field: str = "hashed_password",
     ):
-        self.config = config
-        self.user_repo = user_repo
-        self.hasher = hasher
+        self._user_repo = user_repo
+        self._hasher = hasher
+        self._login_field = login_field
+        self._password_field = password_field
 
     async def authenticate(self, credentials: PasswordCredentials) -> IdentityData:
-        user = await self.user_repo.get_by_field(
-            self.config.USER_LOGIN_FIELD_NAME, credentials.login
+        user = await self._user_repo.get_by_field(self._login_field, credentials.login)
+
+        dummy_hash = self._hasher.dummy()
+        stored_hash = (
+            getattr(user, self._password_field, None)
+            if user is not None
+            else dummy_hash
         )
-        if user is None:
-            raise UserNotFound
 
-        hashed_password = getattr(user, self.config.USER_PASSWORD_FIELD_NAME, None)
-        if hashed_password is None:
-            raise BadRequest("Invalid password field name")
+        if stored_hash is None:
+            raise BadRequest(
+                f"Password field {self._password_field} not found on user model"
+            )
 
-        is_valid, new_hash = self.hasher.check(credentials.password, hashed_password)
-        if not is_valid:
-            raise BadRequest("Invalid password")
+        is_valid, new_hash = self._hasher.check(credentials.password, stored_hash)
+        if user is None or not is_valid:
+            raise AuthenticationError("Invalid credentials", "User not found")
+
         # Update user new password hash
         if new_hash is not None:
-            user = await self.user_repo.update(
-                user, {self.config.USER_PASSWORD_FIELD_NAME: new_hash}
-            )
+            user = await self._user_repo.update(user, {self._password_field: new_hash})
 
         return IdentityData(
             provider=self.provider_name,
-            provider_user_id=credentials.login,
+            provider_user_id=str(getattr(user, "id")),
+            meta_data={"login": credentials.login},
         )

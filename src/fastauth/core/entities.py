@@ -2,7 +2,8 @@ from datetime import datetime
 from typing import Any, TypeVar, Protocol
 import uuid
 
-PK = TypeVar("PK", bound=Any)
+
+PK = TypeVar("PK")
 UserT = TypeVar("UserT", bound="UserProtocol | RBACUserProtocol")
 SessionT = TypeVar("SessionT", bound="SessionProtocol")
 RoleT = TypeVar("RoleT", bound="RoleProtocol")
@@ -23,7 +24,7 @@ class SessionProtocol(Protocol[PK]):
     id: uuid.UUID
     user_id: PK
     created_at: datetime
-    expires_at: datetime
+    expires_at: datetime | None
     is_active: bool
 
 

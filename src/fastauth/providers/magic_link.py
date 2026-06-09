@@ -1,8 +1,5 @@
-from fastauth.types.dto import IdentityData
-
-from ..types import BaseAuthProvider
-from ..conf import BaseFastAuthSettings
-from ..types.strategy import BaseTokenStrategy
+from ..core.identity import IdentityData
+from ..ports.strategy import TokenStrategy
 from typing import Protocol
 
 
@@ -10,11 +7,10 @@ class MagicLinkCredentials(Protocol):
     token: str
 
 
-class MagicLinkProvider(BaseAuthProvider):
+class MagicLinkProvider:
     provider_name = "magic_link"
 
-    def __init__(self, config: BaseFastAuthSettings, token_strategy: BaseTokenStrategy):
-        self.config = config
+    def __init__(self, token_strategy: TokenStrategy):
         self._strategy = token_strategy
 
     async def authenticate(self, credentials: MagicLinkCredentials) -> IdentityData:

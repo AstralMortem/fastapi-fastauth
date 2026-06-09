@@ -1,11 +1,11 @@
 from datetime import datetime, timezone
-import json
+from typing import Callable, Generic
 import uuid
-
-from ..types.dto import TokenPayload
-from ..types.strategy import BaseTokenStrategy
-from ..conf import BaseFastAuthSettings
-from ..exceptions import InvalidToken
+from ..core.token import TokenPayload
+from ..core.entities import PK
+from ..conf import RedisSettings
+from ..core.exceptions import InvalidToken
+import orjson
 import secrets
 
 try:
@@ -16,32 +16,37 @@ except ImportError as e:
     ) from e
 
 
-class RedisStrategy(BaseTokenStrategy):
+class RedisStrategy(Generic[PK]):
     def __init__(
         self,
-        config: BaseFastAuthSettings,
+        settings: RedisSettings,
         client: aioredis.Redis,
-        prefix: str = "token:",
+        sub_coerce_callback: Callable[[str], PK] | None = None,
     ):
-        self.config = config
+        self.settings = settings
         self.client = client
-        self.prefix = prefix
+        self._sub_coerce_callback = sub_coerce_callback
 
     def _key(self, token: str):
-        return f"{self.prefix}{token}"
+        prefix = (
+            self.settings.KEY_PREFIX
+            if self.settings.KEY_PREFIX.endswith(":")
+            else self.settings.KEY_PREFIX + ":"
+        )
+        return f"{prefix}{token}"
 
-    async def create(self, payload: TokenPayload) -> str:
+    async def create(self, payload: TokenPayload[PK]) -> str:
         token = secrets.token_urlsafe(32)
         ttl = (
             int((payload.exp - datetime.now(timezone.utc)).total_seconds())
             if payload.exp
-            else self.config.REDIS_TOKEN_MAX_AGE
+            else self.settings.TOKEN_MAX_AGE
         )
 
         await self.client.setex(
             self._key(token),
             ttl,
-            json.dumps(
+            orjson.dumps(
                 {
                     "jti": str(payload.jti),
                     "sub": str(payload.sub),
@@ -49,6 +54,7 @@ class RedisStrategy(BaseTokenStrategy):
                     if payload.session_id
                     else None,
                     "scopes": payload.scopes,
+                    **payload.claims,
                 }
             ),
         )
@@ -58,12 +64,20 @@ class RedisStrategy(BaseTokenStrategy):
         raw = await self.client.get(self._key(token))
         if not raw:
             raise InvalidToken()
-        data = json.loads(raw)
+        data = orjson.loads(raw)
+
+        sub = data.pop("sub")
+        if self._sub_coerce_callback is not None:
+            sub = self._sub_coerce_callback(sub)
+        jti = uuid.UUID(data.pop("jti"))
+        session_id = uuid.UUID(data.pop("session_id")) if "session_id" in data else None
+
         return TokenPayload(
-            sub=data["sub"],
-            jti=uuid.UUID(data["jti"]),
-            session_id=uuid.UUID(data["session_id"]) if "session_id" in data else None,
-            scopes=data.get("scopes", []),
+            sub=sub,
+            jti=jti,
+            session_id=session_id,
+            scopes=data.pop("scopes", []),
+            claims=data,
         )
 
     async def revoke(self, token: str) -> None:

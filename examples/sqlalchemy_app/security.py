@@ -1,65 +1,68 @@
-from fastauth.service import BaseAuthService, TokenBundle, UUIDUserMixin
-from fastauth.conf import BaseFastAuthSettings
+import uuid
+
+from fastapi import Depends
+from fastauth.integration.hooks import HookRegistry
+from repositories import UserRepoDep, IdentityRepoDep
+from fastauth import FastAuth, FastAuthSettings
+from fastauth.conf import JWTSettings
 from fastauth.transports.bearer import BearerTransport
 from fastauth.transports.cookie import CookieTransport
+from fastauth.services.token import TokenService, TokenConfig
+from fastauth.services.session import SessionService
 from fastauth.strategies.jwt import JWTStrategy
+from fastauth.services.identity import IdentityService
+from fastauth.services.auth import AuthService
 from fastauth.providers.password import PasswordProvider
-from fastauth.providers.oauth import create_oauth_provider
-from httpx_oauth.clients.github import GitHubOAuth2
-from fastapi import Depends, Request
-from repositories import UserRepoDep, IdentityRepoDep, RoleRepoDep, PermRepoDep, SessionRepoDep
-from fastauth import FastAuth
 
-config = BaseFastAuthSettings()
+auth_config = FastAuthSettings(
+    jwt=JWTSettings(
+        JWT_SECRET_KEY="secret"
+    )
+)
 
-class AuthService(UUIDUserMixin, BaseAuthService):
-    pass
+# Convert to proper user type
+def user_to_pk(value: str):
+    return uuid.UUID(value)
 
 
-# Configure options for access token
-# For example it must be in Header and stored as JWT
-async def get_access_token_bundle():
-    return TokenBundle(
-        strategy=JWTStrategy(config),
-        transport=BearerTransport(),
-        lifetime=config.ACCESS_TOKEN_LIFETIME
+async def get_token_service():
+    return TokenService(
+        TokenConfig(
+            strategy=JWTStrategy(
+                auth_config.jwt,
+                user_to_pk
+            ),
+            lifetime=auth_config.jwt.ACCESS_LIFETIME
+        ),
+        TokenConfig(
+            strategy=JWTStrategy(
+                auth_config.jwt,
+                user_to_pk
+            ),
+            lifetime=auth_config.jwt.REFRESH_LIFETIME
+        )
     )
 
-# Refresh token we set in cookies
-# And store as JWT
-async def get_refresh_token_bundle():
-    return TokenBundle(
-        strategy=JWTStrategy(config),
-        transport=CookieTransport(config.COOKIE, cookie_name="refresh_token", max_age=config.REFRESH_TOKEN_LIFETIME),
-        lifetime=config.REFRESH_TOKEN_LIFETIME
+async def get_identity_service(user_repo: UserRepoDep, identity_repo: IdentityRepoDep):
+    return IdentityService(
+        user_repo,
+        identity_repo
     )
-
 
 async def get_auth_service(
-        request: Request,
         user_repo: UserRepoDep,
-        identity_repo: IdentityRepoDep,
-        role_repo: RoleRepoDep,
-        perm_repo: PermRepoDep,
-        session_repo: SessionRepoDep,
-        at_bundle: TokenBundle = Depends(get_access_token_bundle),
-        rt_bundle: TokenBundle = Depends(get_refresh_token_bundle)
-        ):
-
+        token_service = Depends(get_token_service),
+        identity_service = Depends(get_identity_service)):
     return AuthService(
-        request=request, # Current request
-        config=config, # Config
-        access_token_bundle=at_bundle, # access token bundle(JWT+Bearer)
-        refresh_token_bundle=rt_bundle, # refresg token bundle (JWT+Cookie)
-        providers=[
-            PasswordProvider(config, user_repo), # Password provider
-        ],
-        user_repo=user_repo, # Manage user in db
-        identity_repo=identity_repo, # Manage identities in db
-        session_repo=session_repo, # Manage sessions in db
-        role_repo=role_repo, # Manage roles
-        permission_repo=perm_repo # Manage permissions
+        token_svc=token_service,
+        identity_svc=identity_service,
+        providers=[PasswordProvider(user_repo=user_repo)],
+
     )
 
-# Pass dependency injected callable
-security = FastAuth(config, service=get_auth_service)
+
+security = FastAuth(
+    auth_config,
+    auth_service_dep=get_auth_service,
+    transports=[BearerTransport, CookieTransport] # access in header, refresh in cookie
+)

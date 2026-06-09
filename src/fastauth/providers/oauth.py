@@ -2,11 +2,10 @@ import sys
 from typing import Protocol
 
 from pydantic import SecretStr
-from ..types.dto import IdentityData
-from ..types import BaseAuthProvider
 from ..conf import BaseFastAuthSettings
-from ..exceptions import DisabledFeature
-
+from ..conf import OAuthProviderSettings, FastAuthSettings
+from ..core.identity import IdentityData
+from ..core.exceptions import DisabledFeature
 
 try:
     from httpx_oauth.oauth2 import BaseOAuth2
@@ -29,18 +28,12 @@ class OAuthAuthorizationParams(Protocol):
     scopes: list[str] | None = None
 
 
-class BaseOAuthProvider(BaseAuthProvider):
+class BaseOAuthProvider:
     client_cls: type[BaseOAuth2]
+    provider_name = ""
 
-    def __init__(self, config: BaseFastAuthSettings):
-        self.config = config
-        try:
-            self.oauth_params = self.config.OAUTH_PROVIDERS[self.provider_name]
-        except KeyError:
-            raise DisabledFeature(
-                "OAuth provider not configure in settings, please configure OAUTH_PROVIDERS"
-            )
-
+    def __init__(self, settings: OAuthProviderSettings):
+        self.oauth_params = settings
         self.client = self.__class__.client_cls(
             self.oauth_params.CLIENT_ID,
             self.oauth_params.CLIENT_SECRET.get_secret_value()
@@ -49,7 +42,7 @@ class BaseOAuthProvider(BaseAuthProvider):
         )  # type: ignore
         self.provider_name = self.client.name
 
-    async def challenge(self, context: OAuthAuthorizationParams | None = None) -> str:
+    async def challenge(self, context: OAuthAuthorizationParams) -> str:
         if context is None:
             raise DisabledFeature("Context required")
 
@@ -83,12 +76,12 @@ class BaseOAuthProvider(BaseAuthProvider):
                 for field_name in self.oauth_params.INCLUDE_FIELDS_IN_METADATA:
                     profile_metadata[field_name] = profile.get(field_name, None)
             except GetProfileError as e:
-                raise Exception(str(e))
+                raise DisabledFeature(str(e))
 
         return IdentityData(
             provider=self.provider_name,
             provider_user_id=provider_user_id,
-            metadata={
+            meta_data={
                 "email": email,
                 "access_token": token["access_token"],
                 "refresh_token": token.get("refresh_token", None),
@@ -101,10 +94,24 @@ class BaseOAuthProvider(BaseAuthProvider):
         return getattr(module, "BASE_SCOPES", [])
 
 
-def create_oauth_provider(oauth: type[BaseOAuth2], config: BaseFastAuthSettings):
+def create_oauth_provider(
+    oauth: type[BaseOAuth2],
+    settings: FastAuthSettings,
+    provider_name: str | None = None,
+):
+    provider_name = provider_name or getattr(
+        oauth, "name", oauth.__name__.replace("OAuth2", "").lower()
+    )
+    try:
+        oauth_params = settings.oauth[provider_name]
+    except KeyError as e:
+        raise DisabledFeature(
+            f"OAuth provider {provider_name} not configured in settings"
+        ) from e
+
     cls = type(
         f"{oauth.__class__.__name__}Provider",
         (BaseOAuthProvider,),
-        {"client_cls": oauth, "provider_name": getattr(oauth, "name", oauth.__name__.replace("OAuth2", "").lower())},
+        {"client_cls": oauth, "provider_name": provider_name},
     )
-    return cls(config)
+    return cls(oauth_params)
