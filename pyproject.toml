@@ -6,7 +6,7 @@ readme = "README.md"
 authors = [
     { name = "Vladyslav Chaliuk", email = "chaliukvladyslav@gmail.com" }
 ]
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = [
     "argon2-cffi>=25.1.0",
     "fastapi>=0.136.3",
@@ -28,7 +28,6 @@ keywords = [
 classifiers = [
   "Development Status :: 4 - Beta",
   "Programming Language :: Python",
-  "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
