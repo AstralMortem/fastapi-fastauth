@@ -47,8 +47,8 @@ class _RetrieveMixin(_SQLAlchemyRepo[T], Generic[T, PK]):
         return await self.session.get(self.model, item_id)
 
     async def get_by_field(self, field: str, value: Any) -> UserT | None:
-            q = select(self.model).filter_by(**{field: value})
-            return await self.session.scalar(q)
+        q = select(self.model).filter_by(**{field: value})
+        return await self.session.scalar(q)
 
 
 class _DeleteMixin(_SQLAlchemyRepo[T], Generic[T]):
@@ -64,7 +64,6 @@ class SAUserRepository(
     Generic[UserT, PK],
 ):
     pass
-    
 
 
 class SASessionRepository(
@@ -97,8 +96,8 @@ class SAIdentityRepository(
         return await self.session.scalar(q)
 
     async def list_for_user(self, user_id: PK) -> list[IdentityT]:
-        qs = select(self.model).filter_by(user_id=user_id, is_active=True)
-        return await self.session.scalars(qs).all()
+        qs = select(self.model).filter_by(user_id=user_id)
+        return (await self.session.scalars(qs)).all()
 
     async def count_for_user(self, user_id: PK) -> int:
         qs = select(func.count()).select_from(self.model).filter_by(user_id=user_id)
@@ -146,11 +145,14 @@ class SAPermissionRepository(
             )
         )
         user = await self.session.scalar(stmt)
-        return frozenset(p.code for p in user.extra_permissions) | frozenset(p.code for role in user.roles for p in role.permissions)
+        return frozenset(p.code for p in user.extra_permissions) | frozenset(
+            p.code for role in user.roles for p in role.permissions
+        )
 
 
 class SATokenRepository(
-    _CreateMixin[BaseTokenMixin], _RetrieveMixin[BaseTokenMixin, uuid.UUID], 
+    _CreateMixin[BaseTokenMixin],
+    _RetrieveMixin[BaseTokenMixin, uuid.UUID],
 ):
     async def get_by_token_hash(self, token_hash: str):
         return await self.get_by_field("token_hash", token_hash)

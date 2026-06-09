@@ -145,7 +145,6 @@ class BaseIdentityMixin(Generic[PK]):
         created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
-
 class BaseTokenMixin(Generic[PK]):
     __tablename__ = "auth_tokens"
     if TYPE_CHECKING:
@@ -157,5 +156,7 @@ class BaseTokenMixin(Generic[PK]):
     else:
         id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
         token_hash: Mapped[str] = mapped_column(unique=True, index=True)
-        session_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("auth_sessions.id", ondelete="SET NULL"))
+        session_id: Mapped[uuid.UUID | None] = mapped_column(
+            ForeignKey("auth_sessions.id", ondelete="SET NULL")
+        )
         is_active: Mapped[bool] = mapped_column(default=True)

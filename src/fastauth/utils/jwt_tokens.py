@@ -20,7 +20,9 @@ class JWTToken(BaseModel):
     iss: str | None = None
     aud: list[str] | str | None = None
 
-    def encode(self, secret: str, lifetime: int | None = None, algorithm: str = "HS256", **kw):
+    def encode(
+        self, secret: str, lifetime: int | None = None, algorithm: str = "HS256", **kw
+    ):
         if lifetime is not None:
             if self.iat is not None:
                 self.exp = self.iat + timedelta(seconds=lifetime)
@@ -31,7 +33,7 @@ class JWTToken(BaseModel):
             self.model_dump(mode="json", exclude_none=True),
             key=secret,
             algorithm=algorithm,
-            **kw
+            **kw,
         )
 
     @classmethod

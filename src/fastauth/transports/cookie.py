@@ -27,9 +27,10 @@ class CookieTransport:
             domain=self.config.DOMAIN,
             secure=self.config.SECURE,
             httponly=self.config.HTTPONLY,
-            samesite=self.config.SAMESITE,
-            partitioned=self.config.PARTIONED,
+            samesite=self.config.SAMESITE
         )
+        return response
 
     async def clear(self, response: Response):
         response.delete_cookie(key=self._cookie_name)
+        return response

@@ -27,7 +27,7 @@ class IdentityService(Generic[UserT, PK, IdentityT]):
     async def resolve_user(
         self,
         identity_data: IdentityData,
-        create_user: Callable[[IdentityData], Awaitable[UserT]],
+        create_user: Callable[[IdentityData], Awaitable[UserT]] | None = None,
     ) -> tuple[UserT, IdentityT, bool]:
         was_creted = False
         identity = await self._identity_repo.get_by_provider(
@@ -66,7 +66,7 @@ class IdentityService(Generic[UserT, PK, IdentityT]):
         return user, identity, was_creted
 
     async def attach(
-        self, user_id: PK, provider_name: str, identity_data: IdentityData
+        self, user_id: PK, identity_data: IdentityData
     ) -> IdentityT:
         existing = await self._identity_repo.get_by_provider(
             identity_data.provider, identity_data.provider_user_id

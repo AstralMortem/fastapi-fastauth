@@ -49,7 +49,7 @@ class AuthService(Generic[UserT, PK, IdentityT, SessionT]):
         tokens = await self._token_svc.issue(
             user.id, session.id if session else None, extra_scopes, extra_claims
         )
-        await self._hooks.emit("after_login", tokens, user, identity, session)
+        await self._hooks.emit("on_login", tokens, user, identity, session)
         return tokens
 
     async def logout(self, access_token: str, refresh_token: str | None = None) -> None:
@@ -65,7 +65,7 @@ class AuthService(Generic[UserT, PK, IdentityT, SessionT]):
             tasks.append(self._session_svc.revoke(payload.session_id))
 
         await asyncio.gather(*tasks)
-        await self._hooks.emit("after_logout", payload)
+        await self._hooks.emit("on_logout", payload)
 
     async def refresh(self, refresh_token: str) -> IssuedTokens:
         payload = await self._token_svc.verify_refresh(refresh_token)
@@ -79,7 +79,7 @@ class AuthService(Generic[UserT, PK, IdentityT, SessionT]):
         tokens = await self._token_svc.issue(
             user_id=payload.sub, session_id=payload.session_id
         )
-        await self._hooks.emit("after_refresh", tokens)
+        await self._hooks.emit("on_refresh", tokens)
         return tokens
 
     async def get_security_context(self, access_token: str) -> SecurityContext:
@@ -101,7 +101,7 @@ class AuthService(Generic[UserT, PK, IdentityT, SessionT]):
                 permissions=frozenset(payload.scopes),
                 roles=frozenset(),
             )
-        await self._hooks.emit("after_security_context", ctx)
+        await self._hooks.emit("on_security_context", ctx)
         return ctx
 
     async def get_oauth_redirect_url(
@@ -111,7 +111,7 @@ class AuthService(Generic[UserT, PK, IdentityT, SessionT]):
         state: str | None = None,
         scopes: list[str] | None = None,
     ) -> str:
-        provider = self._get_provider(provider)
+        provider = self._get_provider(provider_name)
 
         ctx = type(
             "Context",
@@ -121,7 +121,7 @@ class AuthService(Generic[UserT, PK, IdentityT, SessionT]):
         url = await provider.challenge(ctx)
         if url is None:
             raise DisabledFeature(
-                f"Provider {provider_name} does not support OAuth challange"
+                f"Provider {provider_name} does not support OAuth challenge"
             )
         return url
 
@@ -131,7 +131,7 @@ class AuthService(Generic[UserT, PK, IdentityT, SessionT]):
         except KeyError:
             available = list(self._providers.keys())
             raise DisabledFeature(
-                f"Provider {provider_name} not found, abailable: {available}"
+                f"Provider {provider_name} not found, available: {available}"
             )
 
     async def _open_session(self, user_id: PK) -> SessionT | None:

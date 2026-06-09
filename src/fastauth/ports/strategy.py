@@ -2,6 +2,7 @@ from typing import Protocol
 from ..core.token import TokenPayload
 from ..core.entities import PK
 
+
 class TokenStrategy(Protocol[PK]):
     async def create(self, payload: TokenPayload[PK]) -> str: ...
     async def verify(self, token: str) -> TokenPayload[PK]: ...

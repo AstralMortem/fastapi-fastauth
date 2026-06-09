@@ -1,6 +1,14 @@
 from functools import wraps
 from inspect import Parameter, signature
-from typing import AsyncGenerator, AsyncIterator, Callable, Coroutine, Generator, TypeVar, ParamSpec
+from typing import (
+    AsyncGenerator,
+    AsyncIterator,
+    Callable,
+    Coroutine,
+    Generator,
+    TypeVar,
+    ParamSpec,
+)
 
 RETURN_TYPE = TypeVar("RETURN_TYPE")
 P = ParamSpec("P")
@@ -13,6 +21,7 @@ DependencyCallable = Callable[
     | Generator[RETURN_TYPE, None, None]
     | AsyncIterator[RETURN_TYPE],
 ]
+
 
 def inject_signature(
     dependency: Callable,

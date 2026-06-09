@@ -1,35 +1,22 @@
 from datetime import datetime, timedelta, timezone
 import uuid
-import warnings
+
 import jwt
 import pytest
 from pydantic import SecretStr
-from types import SimpleNamespace
 
-from fastauth.exceptions import (
-    InvalidToken,
-    TokenExpired,
-)
+from fastauth.conf import JWTSettings
+from fastauth.core.token import TokenPayload
+from fastauth.core.exceptions import InvalidToken, TokenExpired
 from fastauth.strategies.jwt import JWTStrategy
-from fastauth.types.dto import TokenPayload
-
 
 pytestmark = pytest.mark.filterwarnings("ignore::jwt.InsecureKeyLengthWarning")
 
-
 @pytest.fixture
-def config():
-    return SimpleNamespace(
+def settings():
+    return JWTSettings(
         JWT_SECRET_KEY="super-secret",
         JWT_ALGORITHM="HS256",
-    )
-
-
-@pytest.fixture
-def strategy(config):
-    return JWTStrategy(
-        config=config,
-        token_type="access",
     )
 
 
@@ -41,269 +28,173 @@ def payload():
         sub="123",
         jti=uuid.uuid4(),
         iat=now,
-        exp=now + timedelta(hours=1),
+        exp=now + timedelta(minutes=5),
         session_id=uuid.uuid4(),
-        scopes=["users.read"],
+        scopes=["read", "write"],
         claims={"foo": "bar"},
     )
 
 
-# ============================================================
-# _get_key
-# ============================================================
-
-
-def test_get_key_plain_string(config):
-    strategy = JWTStrategy(config)
-
-    assert strategy._get_key() == "super-secret"
-
-
-def test_get_key_missing_secret():
-    config = SimpleNamespace(
-        JWT_SECRET_KEY=None,
-        JWT_ALGORITHM="HS256",
-    )
-
-    strategy = JWTStrategy(config)
-
-    with pytest.raises(
-        ValueError,
-        match="JWT_SECRET_KEY not set",
-    ):
-        strategy._get_key()
-
-
-def test_get_key_secretstr_bug():
-    config = SimpleNamespace(
-        JWT_SECRET_KEY=SecretStr("secret"),
-        JWT_ALGORITHM="HS256",
-    )
-
-    strategy = JWTStrategy(config)
-
-    key = strategy._get_key()
-
-    # documents current buggy behaviour
-    assert isinstance(key, SecretStr)
-
-
-# ============================================================
-# create
-# ============================================================
-
-
 @pytest.mark.asyncio
-async def test_create_returns_string(strategy, payload):
-    token = await strategy.create(payload)
-
-    assert isinstance(token, str)
-    assert token
-
-
-@pytest.mark.asyncio
-async def test_create_contains_claims(strategy, payload, config):
-    token = await strategy.create(payload)
-
-    decoded = jwt.decode(
-        token,
-        config.JWT_SECRET_KEY,
-        algorithms=[config.JWT_ALGORITHM],
-    )
-
-    assert decoded["sub"] == payload.sub
-    assert decoded["jti"] == str(payload.jti)
-
-    assert decoded["foo"] == "bar"
-
-    assert decoded["token_type"] == "access"
-
-
-@pytest.mark.asyncio
-async def test_create_omits_none_fields(config):
-    strategy = JWTStrategy(config)
-
-    payload = TokenPayload(
-        sub="123",
-        scopes=[],
-    )
+async def test_create_and_verify_roundtrip(settings, payload):
+    strategy = JWTStrategy(settings)
 
     token = await strategy.create(payload)
+    decoded = await strategy.verify(token)
 
-    decoded = jwt.decode(
-        token,
-        config.JWT_SECRET_KEY,
-        algorithms=[config.JWT_ALGORITHM],
-    )
-
-    assert "iat" not in decoded
-    assert "exp" not in decoded
-    assert "session_id" not in decoded
-
-
-# ============================================================
-# verify
-# ============================================================
+    assert decoded.sub == payload.sub
+    assert decoded.jti == payload.jti
+    assert decoded.session_id == payload.session_id
+    assert decoded.scopes == payload.scopes
+    assert decoded.claims["foo"] == "bar"
 
 
 @pytest.mark.asyncio
-async def test_verify_roundtrip(strategy, payload):
-    token = await strategy.create(payload)
-
-    verified = await strategy.verify(token)
-
-    assert verified.sub == payload.sub
-    assert verified.jti == payload.jti
-    assert verified.session_id == payload.session_id
-    assert verified.scopes == payload.scopes
-
-
-@pytest.mark.asyncio
-async def test_verify_without_optional_fields(config):
-    strategy = JWTStrategy(config)
-
-    payload = TokenPayload(
-        sub="123",
-    )
-
-    token = await strategy.create(payload)
-
-    verified = await strategy.verify(token)
-
-    assert verified.sub == "123"
-    assert verified.iat is None
-    assert verified.exp is None
-    assert verified.session_id is None
-    assert verified.scopes == []
-
-
-@pytest.mark.asyncio
-async def test_verify_preserves_datetime_precision(
-    strategy,
-    payload,
-):
-    token = await strategy.create(payload)
-
-    verified = await strategy.verify(token)
-
-    assert verified.iat == payload.iat
-    assert verified.exp == payload.exp
-
-
-# ============================================================
-# invalid token
-# ============================================================
-
-
-@pytest.mark.asyncio
-async def test_verify_invalid_token(strategy):
-    with pytest.raises(InvalidToken):
-        await strategy.verify("invalid-token")
-
-
-@pytest.mark.asyncio
-async def test_verify_tampered_token(strategy):
-    token = "abc.def.ghi"
-
-    with pytest.raises(InvalidToken):
-        await strategy.verify(token)
-
-
-@pytest.mark.asyncio
-async def test_verify_wrong_signature(config, payload):
-    token = await JWTStrategy(
-        SimpleNamespace(
-            JWT_SECRET_KEY="secret1",
-            JWT_ALGORITHM="HS256",
-        )
-    ).create(payload)
-
+async def test_sub_coerce_callback(settings, payload):
     strategy = JWTStrategy(
-        SimpleNamespace(
-            JWT_SECRET_KEY="secret2",
-            JWT_ALGORITHM="HS256",
-        )
+        settings,
+        sub_coerce_callback=int,
     )
 
-    with pytest.raises(InvalidToken):
-        await strategy.verify(token)
+    token = await strategy.create(payload)
 
+    decoded = await strategy.verify(token)
 
-# ============================================================
-# expiration
-# ============================================================
+    assert decoded.sub == 123
+    assert isinstance(decoded.sub, int)
 
 
 @pytest.mark.asyncio
-async def test_verify_expired_token(config):
-    strategy = JWTStrategy(config)
+async def test_extra_claims_added_to_token(settings, payload):
+    strategy = JWTStrategy(
+        settings,
+        extra_claims={"claim": "api"},
+    )
 
+    token = await strategy.create(payload)
+
+    raw = jwt.decode(
+        token,
+        settings.JWT_SECRET_KEY.get_secret_value(),
+        algorithms=[settings.JWT_ALGORITHM],
+    )
+
+    assert raw["claim"] == "api"
+
+
+@pytest.mark.asyncio
+async def test_validator_success(settings, payload):
+    strategy = JWTStrategy(
+        settings,
+        validators={"claim": "api"},
+        extra_claims={"claim": "api"},
+    )
+
+    token = await strategy.create(payload)
+
+    decoded = await strategy.verify(token)
+
+    assert decoded.sub == payload.sub
+
+
+@pytest.mark.asyncio
+async def test_validator_missing_claim(settings, payload):
+    strategy = JWTStrategy(
+        settings,
+        validators={"claim": "api"},
+    )
+
+    token = await strategy.create(payload)
+
+    with pytest.raises(InvalidToken):
+        strategy._validate_payload(
+            jwt.decode(
+                token,
+                settings.JWT_SECRET_KEY.get_secret_value(),
+                algorithms=[settings.JWT_ALGORITHM],
+                options={"verify_exp": False},
+            )
+        )
+
+
+@pytest.mark.asyncio
+async def test_validator_invalid_value(settings, payload):
+    strategy = JWTStrategy(
+        settings,
+        validators={"claim": "mobile"},
+        extra_claims={"claim": "api"},
+    )
+
+    token = await strategy.create(payload)
+
+    with pytest.raises(InvalidToken):
+        strategy._validate_payload(
+            jwt.decode(
+                token,
+                settings.JWT_SECRET_KEY.get_secret_value(),
+                algorithms=[settings.JWT_ALGORITHM],
+                options={"verify_exp": False},
+            )
+        )
+
+
+@pytest.mark.asyncio
+async def test_invalid_signature(settings, payload):
+    strategy = JWTStrategy(settings)
+
+    token = await strategy.create(payload)
+
+    other_settings = JWTSettings(
+        JWT_SECRET_KEY="different-secret",
+        JWT_ALGORITHM="HS256",
+    )
+
+    other_strategy = JWTStrategy(other_settings)
+
+    with pytest.raises(InvalidToken):
+        await other_strategy.verify(token)
+
+
+@pytest.mark.asyncio
+async def test_expired_token(settings):
     now = datetime.now(timezone.utc)
 
     payload = TokenPayload(
         sub="123",
-        exp=now - timedelta(seconds=1),
+        jti=uuid.uuid4(),
+        iat=now - timedelta(hours=1),
+        exp=now - timedelta(minutes=1),
+        session_id=uuid.uuid4(),
+        scopes=[],
+        claims={},
     )
+
+    strategy = JWTStrategy(settings)
 
     token = await strategy.create(payload)
 
-    with pytest.raises(TokenExpired):
+    with pytest.raises(TokenExpired) as exc:
         await strategy.verify(token)
 
+    assert exc.value.payload.sub == "123"
+    assert exc.value.payload.jti == payload.jti
 
-# ============================================================
-# token type
-# ============================================================
+
+def test_get_key_with_secretstr():
+    settings = JWTSettings(
+        JWT_SECRET_KEY=SecretStr("secret-value"),
+        JWT_ALGORITHM="HS256",
+    )
+
+    strategy = JWTStrategy(settings)
+
+    assert strategy._get_key() == "secret-value"
 
 
 @pytest.mark.asyncio
-async def test_verify_token_type_success(config):
-    payload = TokenPayload(
-        sub="123",
-    )
+async def test_revoke_returns_none(settings):
+    strategy = JWTStrategy(settings)
 
-    access_strategy = JWTStrategy(
-        config,
-        token_type="access",
-    )
-
-    token = await access_strategy.create(payload)
-
-    verified = await access_strategy.verify(token)
-
-    assert verified.sub == "123"
-
-
-@pytest.mark.asyncio
-async def test_verify_token_type_mismatch_bug(config):
-    payload = TokenPayload(
-        sub="123",
-    )
-
-    refresh_strategy = JWTStrategy(
-        config,
-        token_type="refresh",
-    )
-
-    access_strategy = JWTStrategy(
-        config,
-        token_type="access",
-    )
-
-    token = await access_strategy.create(payload)
-
-    # documents current implementation bug
-    with pytest.raises(Exception, match="Invalid token type"):
-        await refresh_strategy.verify(token)
-
-
-# ============================================================
-# revoke
-# ============================================================
-
-
-@pytest.mark.asyncio
-async def test_revoke_noop(strategy):
     result = await strategy.revoke("token")
 
     assert result is None

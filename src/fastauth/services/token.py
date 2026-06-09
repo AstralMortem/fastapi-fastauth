@@ -72,7 +72,7 @@ class TokenService(Generic[PK]):
 
     async def is_refresh_revoked(self, token: str) -> bool:
         self._assert_refresh_enabled()
-        await self.refresh_config.strategy.is_revoked(token)
+        return await self.refresh_config.strategy.is_revoked(token)
 
     def _assert_refresh_enabled(self):
         if self.refresh_config is None:

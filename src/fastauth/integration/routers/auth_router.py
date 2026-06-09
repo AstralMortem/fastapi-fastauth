@@ -4,6 +4,7 @@ from fastauth.services.auth import AuthService
 from pydantic import BaseModel
 from fastauth.core.exceptions import AuthenticationError
 
+
 def get_auth_router(
     security: FastAuth,
     login_body: type[BaseModel],
@@ -11,7 +12,7 @@ def get_auth_router(
     *,
     prefix: str = "/auth",
     tags: list[str] | None = None,
-    provider: str = "password"
+    provider: str = "password",
 ):
 
     router = APIRouter(prefix=prefix, tags=["Auth"] or tags)
@@ -26,7 +27,7 @@ def get_auth_router(
         return response
 
     @router.post("/refresh", response_model=response_body)
-    async def refresh(refresh_token = Body(), service: AuthService = security.Service):
+    async def refresh(refresh_token=Body(), service: AuthService = security.Service):
         tokens = await service.refresh(refresh_token)
         response = Response()
         await security._access_transport.attach(response, tokens.access_token)
@@ -34,8 +35,10 @@ def get_auth_router(
             await security._refresh_transport.attach(response, tokens.refresh_token)
         return response
 
-    @router.post('/logout', status_code=204)
-    async def logout(requet: Request, refresh_token = Body(), service: AuthService = security.Service):
+    @router.post("/logout", status_code=204)
+    async def logout(
+        requet: Request, refresh_token=Body(), service: AuthService = security.Service
+    ):
         access_token = security._access_transport.extract(request)
         if access_token is None:
             raise AuthenticationError()

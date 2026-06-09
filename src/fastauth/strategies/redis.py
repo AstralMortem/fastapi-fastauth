@@ -70,7 +70,7 @@ class RedisStrategy(Generic[PK]):
         if self._sub_coerce_callback is not None:
             sub = self._sub_coerce_callback(sub)
         jti = uuid.UUID(data.pop("jti"))
-        session_id = uuid.UUID(data.pop("session_id")) if "session_id" in data else None
+        session_id = uuid.UUID(data.pop("session_id")) if ("session_id" in data and data['session_id'] is not None) else None
 
         return TokenPayload(
             sub=sub,

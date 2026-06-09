@@ -2,7 +2,6 @@ import sys
 from typing import Protocol
 
 from pydantic import SecretStr
-from ..conf import BaseFastAuthSettings
 from ..conf import OAuthProviderSettings, FastAuthSettings
 from ..core.identity import IdentityData
 from ..core.exceptions import DisabledFeature
@@ -70,10 +69,10 @@ class BaseOAuthProvider:
             raise DisabledFeature(str(e)) from e
 
         profile_metadata = {}
-        if self.oauth_params.INCLUDE_FIELDS_IN_METADATA:
+        if self.oauth_params.INCLUDE_FIELDS:
             try:
                 profile = await self.client.get_profile(token["access_token"])
-                for field_name in self.oauth_params.INCLUDE_FIELDS_IN_METADATA:
+                for field_name in self.oauth_params.INCLUDE_FIELDS:
                     profile_metadata[field_name] = profile.get(field_name, None)
             except GetProfileError as e:
                 raise DisabledFeature(str(e))

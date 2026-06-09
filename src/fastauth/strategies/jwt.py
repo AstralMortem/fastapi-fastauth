@@ -1,12 +1,13 @@
 from datetime import datetime, timezone
 import uuid
-import jwt
 from pydantic import SecretStr
 from typing import Any, Callable, Generic
 from ..conf import JWTSettings
 from ..core.token import TokenPayload
 from ..core.entities import PK
 from ..core.exceptions import InvalidToken, TokenExpired
+from ..utils.jwt_tokens import JWTToken
+import jwt
 
 
 class JWTStrategy(Generic[PK]):
@@ -54,7 +55,7 @@ class JWTStrategy(Generic[PK]):
             if "exp" in raw
             else None
         )
-        session_id = uuid.UUID(raw.pop("session_id")) if "session_id" in raw else None
+        session_id = uuid.UUID(raw.pop("session_id")) if ("session_id" in raw and raw['session_id'] is not None) else None
 
         return TokenPayload(
             sub=sub,
@@ -67,37 +68,31 @@ class JWTStrategy(Generic[PK]):
         )
 
     async def create(self, payload: TokenPayload[PK]) -> str:
-        data = {
-            "jti": str(payload.jti),
-            "sub": str(payload.sub),
-            "iat": payload.iat.timestamp() if payload.iat else None,
-            "exp": payload.exp.timestamp() if payload.exp else None,
-            "scopes": payload.scopes,
+        raw = dict(
+            sub=str(payload.sub),
+            jti=str(payload.jti),
+            iat=payload.iat,
+            exp=payload.exp,
+            session_id=str(payload.session_id),
+            scopes=payload.scopes,
             **payload.claims,
-            **self._extra_claims,
-        }
-
+            **self._extra_claims
+        )
         return jwt.encode(
-            {k: v for k, v in data.items() if v is not None},
-            key=self._get_key(),
-            algorithm=self.settings.JWT_ALGORITHM,
+            raw,
+            self._get_key(),
+            algorithm=self.settings.JWT_ALGORITHM
         )
 
-    async def verify(self, token: str) -> TokenPayload:
+    async def verify(self, token: str) -> TokenPayload[PK]:
         try:
-            data = jwt.decode(
-                token, self._get_key(), algorithms=[self.settings.JWT_ALGORITHM]
-            )
+            data = jwt.decode(token, self._get_key(), [self.settings.JWT_ALGORITHM])
             self._validate_payload(data)
             return self._build_token_payload(data)
         except jwt.ExpiredSignatureError as e:
             err = TokenExpired()
-            payload = jwt.decode(
-                token,
-                self._get_key(),
-                algorithms=[self.settings.JWT_ALGORITHM],
-                options={"verify_exp": False},
-            )
+            data = jwt.decode(token, self._get_key(), [self.settings.JWT_ALGORITHM], options={"verify_exp": False})
+            payload = self._build_token_payload(data)
             setattr(err, "payload", payload)
             raise err from e
         except jwt.PyJWTError as e:

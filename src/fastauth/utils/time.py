@@ -10,6 +10,6 @@ def now_timestamp() -> int:
 
 
 def now_exp(exp_seconds: int) -> tuple[datetime, datetime]:
-    now = now()
-    exp = now + timedelta(seconds=exp_seconds)
+    now_datetime = now()
+    exp = now_datetime + timedelta(seconds=exp_seconds)
     return now, exp

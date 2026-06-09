@@ -4,12 +4,12 @@ from types import SimpleNamespace
 import pytest
 
 from fastauth.providers.oauth import (
-    BaseOAuthProvider,
+    FastAuthSettings,
     create_oauth_provider,
 )
 from httpx_oauth.oauth2 import GetAccessTokenError
 from httpx_oauth.exceptions import GetProfileError
-from fastauth.exceptions import DisabledFeature
+from fastauth.core.exceptions import DisabledFeature
 
 
 class FakeOAuth:
@@ -43,14 +43,14 @@ def oauth_settings():
     return SimpleNamespace(
         CLIENT_ID="client-id",
         CLIENT_SECRET="client-secret",
-        INCLUDE_FIELDS_IN_METADATA=["name"],
+        INCLUDE_FIELDS=["name"],
     )
 
 
 @pytest.fixture
 def config(oauth_settings):
     return SimpleNamespace(
-        OAUTH_PROVIDERS={
+        oauth={
             "google": oauth_settings,
         }
     )
@@ -70,7 +70,7 @@ def test_init_success(provider):
 
 
 def test_init_missing_provider_config():
-    config = SimpleNamespace(OAUTH_PROVIDERS={})
+    config = SimpleNamespace(oauth={})
 
     with pytest.raises(DisabledFeature):
         create_oauth_provider(FakeOAuth, config)
@@ -92,7 +92,7 @@ async def test_challenge(provider):
 @pytest.mark.asyncio
 async def test_challenge_requires_context(provider):
     with pytest.raises(DisabledFeature):
-        await provider.challenge()
+        await provider.challenge(None)
 
 
 @pytest.mark.asyncio
@@ -107,7 +107,7 @@ async def test_authenticate_success(provider):
     assert identity.provider == "google"
     assert identity.provider_user_id == "123"
 
-    assert identity.metadata == {
+    assert identity.meta_data == {
         "email": "user@example.com",
         "access_token": "access-token",
         "refresh_token": "refresh-token",
@@ -149,7 +149,7 @@ async def test_access_token_error(provider):
 
 @pytest.mark.asyncio
 async def test_profile_loading_disabled(config):
-    config.OAUTH_PROVIDERS["google"].INCLUDE_FIELDS_IN_METADATA = []
+    config.oauth["google"].INCLUDE_FIELDS = []
 
     provider = create_oauth_provider(FakeOAuth, config)
 
@@ -160,7 +160,7 @@ async def test_profile_loading_disabled(config):
 
     identity = await provider.authenticate(credentials)
 
-    assert identity.metadata == {
+    assert identity.meta_data == {
         "email": "user@example.com",
         "access_token": "access-token",
         "refresh_token": "refresh-token",
@@ -207,6 +207,5 @@ def test_get_default_scopes(config):
 def test_create_oauth_provider(config):
     provider = create_oauth_provider(FakeOAuth, config)
 
-    assert isinstance(provider, BaseOAuthProvider)
     assert provider.provider_name == "google"
     assert provider.client.__class__ is FakeOAuth

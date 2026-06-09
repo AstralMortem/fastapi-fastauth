@@ -215,7 +215,7 @@ async def test_roles_for_user(session):
     roles = await repo.roles_for(1)
 
     assert len(roles) == 1
-    assert roles[0].name == "admin"
+    assert "admin" in roles
 
 
 # =========================================================

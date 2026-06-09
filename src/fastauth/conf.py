@@ -17,7 +17,8 @@ class RedisSettings(BaseSettings):  # only if redis strategy used
 
 
 class CookieSettings(BaseSettings):
-    NAME: str = "access_token"
+    PATH: str = "/"
+    DOMAIN: str | None = None
     MAX_AGE: int = 0
     SECURE: bool = True
     HTTPONLY: bool = True
@@ -27,7 +28,7 @@ class CookieSettings(BaseSettings):
 class OAuthProviderSettings(BaseSettings):
     CLIENT_ID: str
     CLIENT_SECRET: SecretStr
-    REDIRECT_URI: str 
+    REDIRECT_URI: str
     INCLUDE_FIELDS: list[str] = []
 
 

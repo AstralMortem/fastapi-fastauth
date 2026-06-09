@@ -1,11 +1,11 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 import pytest
-from fastauth.types.repositories import UserRepository
+from fastauth.ports.repositories import UserRepository
 from fastauth.utils.passwords import BasePassworHasher
 from fastauth.providers.password import PasswordProvider
-from fastauth.types.dto import IdentityData
-from fastauth.exceptions import UserNotFound, BadRequest
+from fastauth.core.identity import IdentityData
+from fastauth.core.exceptions import AuthenticationError, UserNotFound, BadRequest
 
 
 class Credentials:
@@ -17,8 +17,8 @@ class Credentials:
 @pytest.fixture
 def config():
     return SimpleNamespace(
-        USER_LOGIN_FIELD_NAME="email",
-        USER_PASSWORD_FIELD_NAME="password",
+        USER_LOGIN_FIELD="email",
+        USER_PASSWORD_FIELD="password",
     )
 
 
@@ -35,15 +35,17 @@ def hasher():
 @pytest.fixture
 def provider(config, user_repo, hasher):
     return PasswordProvider(
-        config=config,
         user_repo=user_repo,
         hasher=hasher,
+        login_field=config.USER_LOGIN_FIELD,
+        password_field=config.USER_PASSWORD_FIELD
+
     )
 
 
 @pytest.mark.asyncio
 async def test_authenticate_success(provider, user_repo, hasher):
-    user = SimpleNamespace(password="hashed")
+    user = SimpleNamespace(password="hashed", id="id")
 
     user_repo.get_by_field.return_value = user
     hasher.check.return_value = (True, None)
@@ -57,7 +59,10 @@ async def test_authenticate_success(provider, user_repo, hasher):
 
     assert result == IdentityData(
         provider="password",
-        provider_user_id="john@example.com",
+        provider_user_id="id",
+        meta_data={
+            "login": "john@example.com"
+        }
     )
 
     user_repo.get_by_field.assert_awaited_once_with(
@@ -69,8 +74,8 @@ async def test_authenticate_success(provider, user_repo, hasher):
 
 @pytest.mark.asyncio
 async def test_authenticate_updates_password_hash(provider, user_repo, hasher):
-    user = SimpleNamespace(password="old_hash")
-    updated_user = SimpleNamespace(password="new_hash")
+    user = SimpleNamespace(password="old_hash", id="id")
+    updated_user = SimpleNamespace(password="new_hash", id="id")
 
     user_repo.get_by_field.return_value = user
     user_repo.update.return_value = updated_user
@@ -89,11 +94,11 @@ async def test_authenticate_updates_password_hash(provider, user_repo, hasher):
     )
 
     assert result.provider == "password"
-    assert result.provider_user_id == "john@example.com"
+    assert result.provider_user_id == "id"
 
 
 @pytest.mark.asyncio
-async def test_authenticate_user_not_found(provider, user_repo):
+async def test_authenticate_user_not_found(provider, user_repo, hasher):
     user_repo.get_by_field.return_value = None
 
     credentials = Credentials(
@@ -101,7 +106,9 @@ async def test_authenticate_user_not_found(provider, user_repo):
         password="secret",
     )
 
-    with pytest.raises(UserNotFound):
+    hasher.check.return_value = False, None
+
+    with pytest.raises(AuthenticationError):
         await provider.authenticate(credentials)
 
 
@@ -132,7 +139,7 @@ async def test_authenticate_invalid_password(provider, user_repo, hasher):
         password="wrong-password",
     )
 
-    with pytest.raises(BadRequest):
+    with pytest.raises(AuthenticationError):
         await provider.authenticate(credentials)
 
     user_repo.update.assert_not_called()

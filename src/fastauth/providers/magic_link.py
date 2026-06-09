@@ -20,5 +20,5 @@ class MagicLinkProvider:
         return IdentityData(
             provider=self.provider_name,
             provider_user_id=payload.sub,
-            metadata={"claims": payload.claims},
+            meta_data={"claims": payload.claims},
         )

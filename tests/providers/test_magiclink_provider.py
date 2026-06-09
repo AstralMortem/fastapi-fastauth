@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 import pytest
-from fastauth.types.dto import IdentityData
+from fastauth.core.identity import IdentityData
 from fastauth.providers.magic_link import MagicLinkProvider
 
 
@@ -23,7 +23,6 @@ def strategy():
 @pytest.fixture
 def provider(config, strategy):
     return MagicLinkProvider(
-        config=config,
         token_strategy=strategy,
     )
 
@@ -42,7 +41,7 @@ async def test_authenticate_success(provider, strategy):
     assert result == IdentityData(
         provider="magic_link",
         provider_user_id="user@example.com",
-        metadata={"claims": {"role": "admin"}},
+        meta_data={"claims": {"role": "admin"}},
     )
 
     strategy.verify.assert_awaited_once_with("magic-token")

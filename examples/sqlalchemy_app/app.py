@@ -16,17 +16,13 @@ class LoginRequest(BaseModel):
     login: str
     password: str
 
+
 class TokenPair(BaseModel):
     access_token: str
     refresh_token: str | None = None
 
-app.include_router(
-    get_auth_router(
-        security,
-        LoginRequest,
-        TokenPair
-    )
-)
+
+app.include_router(get_auth_router(security, LoginRequest, TokenPair))
 
 if __name__ == "__main__":
     uvicorn.run(app)
