@@ -33,6 +33,6 @@ def test_decode_token(mock_storage, token_data):
     assert decoded_token.email == "email"
     assert decoded_token.roles == ["TEST_ROLE"]
     assert decoded_token.permissions == ["TEST_PERMISSION"]
-    assert decoded_token.expires_in is None  # 3600
+    assert decoded_token.expires_in == 3600
     assert decoded_token.jti == "jti"
     assert decoded_token.token_type == TokenType.ACCESS

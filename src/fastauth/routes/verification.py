@@ -22,6 +22,6 @@ def get_verification_router(
     async def verify_user(
         token: str, service: BaseAuthService = Depends(security.service_dep)
     ):
-        await service.user_verification(token)
+        return await service.user_verification(token)
 
     return router

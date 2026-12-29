@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic_settings import BaseSettings
 from pydantic import Field
 
@@ -5,7 +7,7 @@ from pydantic import Field
 class FastAuthSettings(BaseSettings):
     DEBUG: bool = True
 
-    ALLOW_INACTIVE_USERS: bool = Field(default_factory=lambda e: e.get("DEBUG"))
+    ALLOW_INACTIVE_USERS: bool = False
     ALLOW_UNVERIFIED_USERS: bool = Field(default_factory=lambda e: e.get("DEBUG"))
     DEFAULT_USER_IS_ACTIVE: bool = True
     DEFAULT_USER_IS_VERIFIED: bool = False
@@ -33,6 +35,9 @@ class FastAuthSettings(BaseSettings):
     RESET_TOKEN_EXPIRE_SECONDS: int = 60 * 60 * 10
 
     # COOKIES
+    COOKIE_SECURE: bool = True  # set False to use cookies over plain HTTP
+    COOKIE_HTTPONLY: bool = True
+    COOKIE_SAMESITE: Literal["lax", "strict", "none"] = "lax"
     COOKIE_ACCESS_TOKEN_NAME: str = "access_token"
     COOKIE_REFRESH_TOKEN_NAME: str = "refresh_token"
     COOKIE_ACCESS_TOKEN_MAX_AGE: int = Field(

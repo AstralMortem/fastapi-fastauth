@@ -33,7 +33,7 @@ class SQLAlchemyBaseRepository(Generic[M, ID], IBaseRepository[M, ID]):
         return instance
 
     async def delete(self, instance: M, **kwargs) -> M:
-        await self.session.delete(self.model)
+        await self.session.delete(instance)
         await self.session.commit()
         return instance
 
