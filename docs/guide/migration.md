@@ -8,6 +8,8 @@ Not ready yet? Pin `fastapi-fastauth<2`, and use at least 1.1.3: in older versio
 
 | v1 | v2 |
 |----|----|
+| Python 3.11 | Python 3.12 or newer |
+| `fastapi-fastauth[oauth2]` | `fastapi-fastauth[oauth]` |
 | `BaseAuthService` subclass | `AuthService(settings, users, ...)` |
 | `UUIDMixin`, `parse_user_id` | `parse_id=uuid.UUID` (default) or `parse_id=int` |
 | `on_after_login` and other methods | [`security.hooks`](hooks.md) |
