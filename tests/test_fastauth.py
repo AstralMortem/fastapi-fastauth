@@ -1,6 +1,5 @@
 # tests/test_fastauth.py
 
-from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.params import Depends

@@ -12,6 +12,7 @@ from fastauth.strategies.jwt import JWTStrategy
 
 pytestmark = pytest.mark.filterwarnings("ignore::jwt.InsecureKeyLengthWarning")
 
+
 @pytest.fixture
 def settings():
     return JWTSettings(

@@ -1,6 +1,6 @@
 import uuid
 
-from ..utils.time import now_exp
+from ..utils.time import is_expired, now_exp
 from ..core.entities import PK, SessionT
 from ..ports.repositories import SessionRepository
 from ..core.exceptions import SessionRevoked
@@ -32,7 +32,7 @@ class SessionService(Generic[SessionT, PK]):
 
     async def validate(self, session_id: uuid.UUID) -> SessionT:
         session = await self._session_repo.get(session_id)
-        if session is None or not session.is_active:
+        if session is None or not session.is_active or is_expired(session.expires_at):
             raise SessionRevoked()
         return session
 

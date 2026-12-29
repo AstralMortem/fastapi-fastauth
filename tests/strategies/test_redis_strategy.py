@@ -179,9 +179,7 @@ async def test_verify_invalid_token(strategy, redis_client):
 async def test_revoke(strategy, redis_client):
     await strategy.revoke("token")
 
-    redis_client.delete.assert_awaited_once_with(
-        strategy._key("token")
-    )
+    redis_client.delete.assert_awaited_once_with(strategy._key("token"))
 
 
 @pytest.mark.asyncio

@@ -1,7 +1,7 @@
 # tests/test_auth_service.py
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -22,7 +22,9 @@ def token_svc():
 
 @pytest.fixture
 def identity_svc():
-    return AsyncMock()
+    svc = AsyncMock()
+    svc.assert_active = Mock()
+    return svc
 
 
 @pytest.fixture
@@ -67,6 +69,7 @@ def service(
         hooks=hooks,
     )
 
+
 @pytest.mark.asyncio
 async def test_login(
     service,
@@ -100,9 +103,7 @@ async def test_login(
 
     assert result is tokens
 
-    provider.authenticate.assert_awaited_once_with(
-        credentials
-    )
+    provider.authenticate.assert_awaited_once_with(credentials)
 
     token_svc.issue.assert_awaited_once_with(
         1,
@@ -112,6 +113,7 @@ async def test_login(
     )
 
     hooks.emit.assert_awaited_once()
+
 
 @pytest.mark.asyncio
 async def test_refresh(
@@ -135,28 +137,24 @@ async def test_refresh(
 
     assert result is tokens
 
-    session_svc.validate.assert_awaited_once_with(
-        123
-    )
+    session_svc.validate.assert_awaited_once_with(123)
 
-    token_svc.revoke_refresh.assert_awaited_once_with(
-        "refresh-token"
-    )
+    token_svc.revoke_refresh.assert_awaited_once_with("refresh-token")
 
     hooks.emit.assert_awaited()
+
 
 @pytest.mark.asyncio
 async def test_refresh_revoked_token(
     service,
     token_svc,
 ):
-    token_svc.verify_refresh.return_value = TokenPayload(
-        sub=1
-    )
+    token_svc.verify_refresh.return_value = TokenPayload(sub=1)
     token_svc.is_refresh_revoked.return_value = True
 
     with pytest.raises(TokenRevoked):
         await service.refresh("token")
+
 
 @pytest.mark.asyncio
 async def test_get_security_context_with_authz(
@@ -173,18 +171,17 @@ async def test_get_security_context_with_authz(
         principal=Principal(id=1),
         permissions=frozenset({"read"}),
         roles=frozenset({"admin"}),
-        session_id=None
+        session_id=None,
     )
 
     token_svc.verify_access.return_value = payload
     token_svc.is_access_revoked.return_value = False
     authz_svc.build_security_context.return_value = ctx
 
-    result = await service.get_security_context(
-        "access-token"
-    )
+    result = await service.get_security_context("access-token")
 
     assert result is ctx
+
 
 @pytest.mark.asyncio
 async def test_get_security_context_without_authz(
@@ -204,27 +201,23 @@ async def test_get_security_context_without_authz(
     token_svc.verify_access.return_value = payload
     token_svc.is_access_revoked.return_value = False
 
-    ctx = await service.get_security_context(
-        "token"
-    )
+    ctx = await service.get_security_context("token")
 
     assert ctx.principal.id == 1
-    assert ctx.permissions == frozenset(
-        {"users.read"}
-    )
+    assert ctx.permissions == frozenset({"users.read"})
+
 
 @pytest.mark.asyncio
 async def test_get_security_context_revoked(
     service,
     token_svc,
 ):
-    token_svc.verify_access.return_value = TokenPayload(
-        sub=1
-    )
+    token_svc.verify_access.return_value = TokenPayload(sub=1)
     token_svc.is_access_revoked.return_value = True
 
     with pytest.raises(TokenRevoked):
         await service.get_security_context("token")
+
 
 @pytest.mark.asyncio
 async def test_logout(
@@ -237,9 +230,7 @@ async def test_logout(
         session_id=123,
     )
 
-    service._soft_verify_access = AsyncMock(
-        return_value=payload
-    )
+    service._soft_verify_access = AsyncMock(return_value=payload)
 
     token_svc.has_refresh = True
 
@@ -250,9 +241,8 @@ async def test_logout(
 
     token_svc.revoke_access.assert_awaited_once()
     token_svc.revoke_refresh.assert_awaited_once()
-    session_svc.revoke.assert_awaited_once_with(
-        123
-    )
+    session_svc.revoke.assert_awaited_once_with(123)
+
 
 @pytest.mark.asyncio
 async def test_soft_verify_access_ok(
@@ -263,11 +253,10 @@ async def test_soft_verify_access_ok(
 
     token_svc.verify_access.return_value = payload
 
-    result = await service._soft_verify_access(
-        "token"
-    )
+    result = await service._soft_verify_access("token")
 
     assert result is payload
+
 
 @pytest.mark.asyncio
 async def test_soft_verify_access_expired(
@@ -281,11 +270,10 @@ async def test_soft_verify_access_expired(
 
     token_svc.verify_access.side_effect = exc
 
-    result = await service._soft_verify_access(
-        "token"
-    )
+    result = await service._soft_verify_access("token")
 
     assert result is payload
+
 
 @pytest.mark.asyncio
 async def test_soft_verify_access_expired_without_payload(
@@ -296,6 +284,7 @@ async def test_soft_verify_access_expired_without_payload(
 
     with pytest.raises(TokenExpired):
         await service._soft_verify_access("token")
+
 
 def test_get_provider(service, provider):
     assert service._get_provider("google") is provider

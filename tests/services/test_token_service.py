@@ -9,14 +9,15 @@ from fastauth.services.token import (
     TokenConfig,
     TokenService,
 )
-from fastauth.core.exceptions import DisabledFeature
+from fastauth.core.exceptions import DisabledFeature, InvalidToken
+from fastauth.core.token import TokenPayload
 
 
 @pytest.fixture
 def access_strategy():
     strategy = AsyncMock()
     strategy.create.return_value = "access-token"
-    strategy.verify.return_value = "payload"
+    strategy.verify.return_value = TokenPayload(sub=1)
     strategy.is_revoked.return_value = False
     return strategy
 
@@ -25,7 +26,7 @@ def access_strategy():
 def refresh_strategy():
     strategy = AsyncMock()
     strategy.create.return_value = "refresh-token"
-    strategy.verify.return_value = "refresh-payload"
+    strategy.verify.return_value = TokenPayload(sub=1, type="refresh")
     strategy.is_revoked.return_value = False
     return strategy
 
@@ -94,7 +95,7 @@ async def test_issue_access_only(access_strategy):
 async def test_verify_access(service, access_strategy):
     result = await service.verify_access("token")
 
-    assert result == "payload"
+    assert result.type == "access"
 
     access_strategy.verify.assert_awaited_once_with("token")
 
@@ -103,7 +104,7 @@ async def test_verify_access(service, access_strategy):
 async def test_verify_refresh(service, refresh_strategy):
     result = await service.verify_refresh("refresh")
 
-    assert result == "refresh-payload"
+    assert result.type == "refresh"
 
     refresh_strategy.verify.assert_awaited_once_with("refresh")
 
@@ -140,6 +141,19 @@ async def test_is_refresh_revoked(service, refresh_strategy):
     assert result is True
 
     refresh_strategy.is_revoked.assert_awaited_once_with("refresh")
+
+
+@pytest.mark.asyncio
+async def test_token_types_are_not_interchangeable(
+    service, access_strategy, refresh_strategy
+):
+    access_strategy.verify.return_value = TokenPayload(sub=1, type="refresh")
+    refresh_strategy.verify.return_value = TokenPayload(sub=1, type="access")
+
+    with pytest.raises(InvalidToken):
+        await service.verify_access("token")
+    with pytest.raises(InvalidToken):
+        await service.verify_refresh("token")
 
 
 def test_has_refresh_true(service):

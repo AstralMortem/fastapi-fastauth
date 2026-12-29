@@ -77,7 +77,7 @@ class SASessionRepository(
 
     async def list_for_user(self, user_id: PK) -> list[SessionT]:
         qs = select(self.model).filter_by(user_id=user_id, is_active=True)
-        return await self.session.scalars(qs)
+        return (await self.session.scalars(qs)).all()
 
 
 class SAIdentityRepository(
@@ -145,6 +145,8 @@ class SAPermissionRepository(
             )
         )
         user = await self.session.scalar(stmt)
+        if user is None:
+            return frozenset()
         return frozenset(p.code for p in user.extra_permissions) | frozenset(
             p.code for role in user.roles for p in role.permissions
         )
@@ -154,5 +156,11 @@ class SATokenRepository(
     _CreateMixin[BaseTokenMixin],
     _RetrieveMixin[BaseTokenMixin, uuid.UUID],
 ):
-    async def get_by_token_hash(self, token_hash: str):
+    async def get_by_token_hash(self, token_hash: str) -> BaseTokenMixin | None:
         return await self.get_by_field("token_hash", token_hash)
+
+    async def revoke(self, token_hash: str) -> None:
+        token = await self.get_by_token_hash(token_hash)
+        if token is not None:
+            token.is_active = False
+            await self.session.flush()

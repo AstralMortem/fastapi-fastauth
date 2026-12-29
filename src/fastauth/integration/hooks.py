@@ -12,8 +12,8 @@ type RefreshHook = Callable[[IssuedTokens], Awaitable[None]]
 type RegisterHook[UserT] = Callable[[UserT, IdentityT], Awaitable[None]]
 type ContextHook = Callable[[SecurityContext], Awaitable[None]]
 
-class HookRegistry:
 
+class HookRegistry:
     def __init__(self):
         self._hooks = defaultdict(list)
 
@@ -23,13 +23,16 @@ class HookRegistry:
 
     def on_login(self, fn: LoginHook) -> LoginHook:
         return self._register("on_login", fn)
-    
+
     def on_logout(self, fn: LogoutHook) -> LogoutHook:
         return self._register("on_logout", fn)
+
     def on_refresh(self, fn: RefreshHook) -> RefreshHook:
         return self._register("on_refresh", fn)
+
     def on_register(self, fn: RegisterHook) -> RegisterHook:
         return self._register("on_register", fn)
+
     def on_security_context(self, fn: ContextHook) -> ContextHook:
         return self._register("on_security_context", fn)
 

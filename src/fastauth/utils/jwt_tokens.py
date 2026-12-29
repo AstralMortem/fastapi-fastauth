@@ -7,7 +7,9 @@ from datetime import datetime, timedelta
 try:
     import jwt
 except ImportError as e:
-    raise ImportError("To use jwt token, install: pip install fastapi-fastauth[jwt]")
+    raise ImportError(
+        "To use jwt token, install: pip install fastapi-fastauth[jwt]"
+    ) from e
 
 
 class JWTToken(BaseModel):
@@ -30,7 +32,7 @@ class JWTToken(BaseModel):
                 self.iat, self.exp = now_exp(lifetime)
 
         return jwt.encode(
-            self.model_dump(mode="json", exclude_none=True),
+            self.model_dump(exclude_none=True),
             key=secret,
             algorithm=algorithm,
             **kw,

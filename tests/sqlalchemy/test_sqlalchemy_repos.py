@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
 )
 from sqlalchemy.orm import DeclarativeBase, relationship, Mapped, mapped_column
-from sqlalchemy import Integer, String, ForeignKey, Table, Column
+from sqlalchemy import String
 import pytest_asyncio
 
 from fastauth.contrib.sqlalchemy.models import (

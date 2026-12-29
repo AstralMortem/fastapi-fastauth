@@ -48,13 +48,14 @@ class RedisStrategy(Generic[PK]):
             ttl,
             orjson.dumps(
                 {
+                    **payload.claims,
+                    "type": payload.type,
                     "jti": str(payload.jti),
                     "sub": str(payload.sub),
                     "session_id": str(payload.session_id)
                     if payload.session_id
                     else None,
                     "scopes": payload.scopes,
-                    **payload.claims,
                 }
             ),
         )
@@ -70,12 +71,13 @@ class RedisStrategy(Generic[PK]):
         if self._sub_coerce_callback is not None:
             sub = self._sub_coerce_callback(sub)
         jti = uuid.UUID(data.pop("jti"))
-        session_id = uuid.UUID(data.pop("session_id")) if ("session_id" in data and data['session_id'] is not None) else None
+        session_id = data.pop("session_id", None)
 
         return TokenPayload(
             sub=sub,
             jti=jti,
-            session_id=session_id,
+            type=data.pop("type", ""),
+            session_id=uuid.UUID(session_id) if session_id else None,
             scopes=data.pop("scopes", []),
             claims=data,
         )

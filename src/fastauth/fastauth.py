@@ -1,5 +1,6 @@
 from typing import Callable, Awaitable, Generic
-from fastapi import Depends, Request
+from fastapi import Depends, Request, Response
+from fastapi.responses import JSONResponse
 from .conf import FastAuthSettings
 from .services.auth import AuthService
 from .ports.transport import TokenTransport
@@ -7,8 +8,10 @@ from .utils.di import inject_signature
 from .core.exceptions import AuthenticationError, AuthorizationError
 from .core.context import SecurityContext
 from .core.entities import UserT, PK
+from .core.token import IssuedTokens
 from .ports.permissions import PermissionMatcher
 from .integration.hooks import HookRegistry
+from .transports.body import BodyTransport
 
 
 class FastAuth(Generic[UserT, PK]):
@@ -39,7 +42,7 @@ class FastAuth(Generic[UserT, PK]):
         async def dep(
             request: Request, svc: AuthService = Depends(self.auth_service_dep)
         ):
-            token = await self.access_transport.extract(request)
+            token = await self._access_transport.extract(request)
             if not token:
                 raise AuthenticationError()
             return await svc.get_security_context(token)
@@ -75,6 +78,33 @@ class FastAuth(Generic[UserT, PK]):
             return ctx
 
         return Depends(dep)
+
+    async def login_response(self, tokens: IssuedTokens) -> Response:
+        """Deliver tokens through the transports, in the body unless they are cookies"""
+        body = {"token_type": "bearer"}
+        if self._access_transport.in_body:
+            body["access_token"] = tokens.access_token
+        if tokens.refresh_token and (
+            self._refresh_transport is None or self._refresh_transport.in_body
+        ):
+            body["refresh_token"] = tokens.refresh_token
+
+        response = JSONResponse(body, headers={"Cache-Control": "no-store"})
+        await self._access_transport.attach(response, tokens.access_token)
+        if self._refresh_transport and tokens.refresh_token:
+            await self._refresh_transport.attach(response, tokens.refresh_token)
+        return response
+
+    async def logout_response(self) -> Response:
+        response = Response(status_code=204)
+        await self._access_transport.clear(response)
+        if self._refresh_transport:
+            await self._refresh_transport.clear(response)
+        return response
+
+    async def extract_refresh_token(self, request: Request) -> str | None:
+        transport = self._refresh_transport or BodyTransport("refresh_token")
+        return await transport.extract(request)
 
     @property
     def Service(self) -> AuthService:

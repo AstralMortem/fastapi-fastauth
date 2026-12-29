@@ -4,7 +4,6 @@ from types import SimpleNamespace
 import pytest
 
 from fastauth.providers.oauth import (
-    FastAuthSettings,
     create_oauth_provider,
 )
 from httpx_oauth.oauth2 import GetAccessTokenError

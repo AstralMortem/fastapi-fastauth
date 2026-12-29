@@ -154,3 +154,14 @@ class TestBodyTransport:
         transport = self.get_transport("token")
         resp = await transport.extract(req)
         assert resp is None
+
+
+def test_cookie_settings_ignore_shell_path(monkeypatch):
+    monkeypatch.setenv("PATH", "/usr/bin")
+    assert CookieSettings().PATH == "/"
+
+
+@pytest.mark.asyncio
+async def test_default_cookie_is_not_expired():
+    response = await CookieTransport(CookieSettings(), "c").attach(Response(), "t")
+    assert "max-age" not in response.headers["set-cookie"].lower()

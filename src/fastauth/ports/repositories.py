@@ -1,6 +1,6 @@
 import uuid
 from typing import Any, Protocol
-from ..core.entities import UserT, PK, SessionT, IdentityT, RoleT
+from ..core.entities import UserT, PK, SessionT, IdentityT
 
 
 class UserRepository(Protocol[UserT, PK]):  # type: ignore

@@ -4,6 +4,8 @@ from fastapi.security import APIKeyCookie
 
 
 class CookieTransport:
+    in_body = False
+
     def __init__(
         self,
         cookie_config: CookieSettings,
@@ -27,10 +29,17 @@ class CookieTransport:
             domain=self.config.DOMAIN,
             secure=self.config.SECURE,
             httponly=self.config.HTTPONLY,
-            samesite=self.config.SAMESITE
+            samesite=self.config.SAMESITE,
         )
         return response
 
     async def clear(self, response: Response):
-        response.delete_cookie(key=self._cookie_name)
+        response.delete_cookie(
+            key=self._cookie_name,
+            path=self.config.PATH,
+            domain=self.config.DOMAIN,
+            secure=self.config.SECURE,
+            httponly=self.config.HTTPONLY,
+            samesite=self.config.SAMESITE,
+        )
         return response

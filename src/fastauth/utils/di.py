@@ -1,5 +1,5 @@
 from functools import wraps
-from inspect import Parameter, signature
+from inspect import Parameter, isawaitable, signature
 from typing import (
     AsyncGenerator,
     AsyncIterator,
@@ -77,7 +77,8 @@ def inject_signature(
 
     @wraps(dependency)
     async def wrapper(*args, **kwargs):
-        return await dependency(*args, **kwargs)
+        result = dependency(*args, **kwargs)
+        return await result if isawaitable(result) else result
 
     wrapper.__signature__ = new_sig
     return wrapper

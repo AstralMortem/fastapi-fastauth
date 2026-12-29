@@ -244,9 +244,7 @@ async def test_detach_wrong_owner(
     identity_repo,
 ):
     identity_repo.count_for_user.return_value = 2
-    identity_repo.get.return_value = SimpleNamespace(
-        user_id=999
-    )
+    identity_repo.get.return_value = SimpleNamespace(user_id=999)
 
     with pytest.raises(AuthorizationError):
         await service.detach(1, "identity-id")

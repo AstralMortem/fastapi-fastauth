@@ -3,6 +3,7 @@ from ..utils.time import now
 from ..core.entities import PK, UserT, IdentityT
 from ..core.identity import IdentityData
 from ..core.exceptions import (
+    AuthenticationError,
     AuthorizationError,
     UserNotFound,
     DisabledFeature,
@@ -29,7 +30,7 @@ class IdentityService(Generic[UserT, PK, IdentityT]):
         identity_data: IdentityData,
         create_user: Callable[[IdentityData], Awaitable[UserT]] | None = None,
     ) -> tuple[UserT, IdentityT, bool]:
-        was_creted = False
+        was_created = False
         identity = await self._identity_repo.get_by_provider(
             identity_data.provider, identity_data.provider_user_id
         )
@@ -41,7 +42,7 @@ class IdentityService(Generic[UserT, PK, IdentityT]):
             user = await self._user_repo.get(identity.user_id)
             if user is None:
                 raise UserNotFound("Identity exists but associated user was not found")
-            return user, identity, was_creted
+            return user, identity, was_created
         if not self._autoregister:
             raise UserNotFound(
                 "User with provided identity not found and autoregistration disabled"
@@ -62,12 +63,10 @@ class IdentityService(Generic[UserT, PK, IdentityT]):
                 "created_at": now(),
             }
         )
-        was_creted = True
-        return user, identity, was_creted
+        was_created = True
+        return user, identity, was_created
 
-    async def attach(
-        self, user_id: PK, identity_data: IdentityData
-    ) -> IdentityT:
+    async def attach(self, user_id: PK, identity_data: IdentityData) -> IdentityT:
         existing = await self._identity_repo.get_by_provider(
             identity_data.provider, identity_data.provider_user_id
         )
@@ -96,6 +95,18 @@ class IdentityService(Generic[UserT, PK, IdentityT]):
         if identity.user_id != user_id:
             raise AuthorizationError("Identity does not belong to this user")
         await self._identity_repo.delete(identity)
+
+    async def get_active_user(self, user_id: PK) -> UserT:
+        user = await self._user_repo.get(user_id)
+        if user is None:
+            raise AuthenticationError("User not found")
+        self.assert_active(user)
+        return user
+
+    @staticmethod
+    def assert_active(user: UserT) -> None:
+        if not getattr(user, "is_active", True):
+            raise AuthenticationError("User is inactive")
 
     async def list_for_user(self, user_id: PK) -> list[IdentityT]:
         return await self._identity_repo.list_for_user(user_id)

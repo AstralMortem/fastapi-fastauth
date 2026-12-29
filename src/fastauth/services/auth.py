@@ -1,4 +1,3 @@
-import asyncio
 from typing import Any, Awaitable, Callable, Generic
 
 from ..core.entities import UserT, PK, SessionT, IdentityT
@@ -42,9 +41,10 @@ class AuthService(Generic[UserT, PK, IdentityT, SessionT]):
     ) -> IssuedTokens:
         provider = self._get_provider(provider_name)
         identity_data = await provider.authenticate(credentials)
-        user, identity, was_created = await self._identity_svc.resolve_user(
+        user, identity, _ = await self._identity_svc.resolve_user(
             identity_data, create_user_callback
         )
+        self._identity_svc.assert_active(user)
         session = await self._open_session(user.id)
         tokens = await self._token_svc.issue(
             user.id, session.id if session else None, extra_scopes, extra_claims
@@ -56,15 +56,14 @@ class AuthService(Generic[UserT, PK, IdentityT, SessionT]):
         # Verify to get session_id — even expired tokens should be revocable
         # so we catch TokenExpired and extract payload anyway
         payload = await self._soft_verify_access(access_token)
-        tasks = [self._token_svc.revoke_access(access_token)]
+        await self._token_svc.revoke_access(access_token)
 
         if refresh_token and self._token_svc.has_refresh:
-            tasks.append(self._token_svc.revoke_refresh(refresh_token))
+            await self._token_svc.revoke_refresh(refresh_token)
 
         if self._session_svc and payload.session_id:
-            tasks.append(self._session_svc.revoke(payload.session_id))
+            await self._session_svc.revoke(payload.session_id)
 
-        await asyncio.gather(*tasks)
         await self._hooks.emit("on_logout", payload)
 
     async def refresh(self, refresh_token: str) -> IssuedTokens:
@@ -75,6 +74,7 @@ class AuthService(Generic[UserT, PK, IdentityT, SessionT]):
         if self._session_svc and payload.session_id:
             await self._session_svc.validate(payload.session_id)
 
+        await self._identity_svc.get_active_user(payload.sub)
         await self._token_svc.revoke_refresh(refresh_token)
         tokens = await self._token_svc.issue(
             user_id=payload.sub, session_id=payload.session_id

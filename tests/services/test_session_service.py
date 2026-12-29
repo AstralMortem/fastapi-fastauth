@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 import uuid
@@ -56,6 +57,7 @@ async def test_validate_active_session(repo, service):
     session = SimpleNamespace(
         id=uuid.uuid4(),
         is_active=True,
+        expires_at=None,
     )
 
     repo.get.return_value = session
@@ -84,6 +86,18 @@ async def test_validate_inactive_session(repo, service):
 
     with pytest.raises(SessionRevoked):
         await service.validate(session.id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tz", [timezone.utc, None])
+async def test_validate_expired_session(repo, service, tz):
+    expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+    repo.get.return_value = SimpleNamespace(
+        is_active=True, expires_at=expires_at.replace(tzinfo=tz)
+    )
+
+    with pytest.raises(SessionRevoked):
+        await service.validate(uuid.uuid4())
 
 
 @pytest.mark.asyncio

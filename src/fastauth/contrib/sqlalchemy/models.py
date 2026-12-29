@@ -1,14 +1,14 @@
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Generic
 import uuid
-from sqlalchemy.orm import Mapped, declared_attr, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy import (
     BigInteger,
+    DateTime,
     ForeignKey,
+    Integer,
     PrimaryKeyConstraint,
-    ForeignKeyConstraint,
     func,
-    Index,
     UniqueConstraint,
     JSON,
 )
@@ -31,7 +31,10 @@ class BaseUUIDUserMixin(BaseUserMixin[uuid.UUID]):
 class BaseIntUserMixin(BaseUserMixin[int]):
     __abstract__ = True
     id: Mapped[int] = mapped_column(
-        BigInteger, primary_key=True, autoincrement=True, default=0
+        # SQLite only autoincrements INTEGER primary keys
+        BigInteger().with_variant(Integer, "sqlite"),
+        primary_key=True,
+        autoincrement=True,
     )  # type: ignore
 
 
@@ -62,8 +65,10 @@ class BaseSessionMixin(Generic[PK]):
         is_active: bool
     else:
         id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)  # type: ignore
-        expires_at: Mapped[datetime | None] = mapped_column()
-        created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+        expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+        created_at: Mapped[datetime] = mapped_column(
+            DateTime(timezone=True), server_default=func.now()
+        )
         is_active: Mapped[bool] = mapped_column(default=True)
 
 
@@ -90,7 +95,7 @@ class BasePermissionMixin:
 
 class BaseRolePermissionRelMixin:
     __tablename__ = "auth_role_permission_rel"
-    role_id: Mapped[int] = mapped_column(
+    role_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("auth_roles.id", ondelete="CASCADE"), primary_key=True
     )
     permission_id: Mapped[str] = mapped_column(
@@ -103,8 +108,8 @@ class BaseUserRoleRelMixin(Generic[PK]):
     __table_args__ = (
         PrimaryKeyConstraint("role_id", "user_id", name="pk_user_role_rel"),
     )
-    role_id: Mapped[int] = mapped_column(
-        ForeignKey("auth_roles.id", ondelete="CASCADE"), primary_key=True
+    role_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("auth_roles.id", ondelete="CASCADE")
     )
     if TYPE_CHECKING:
         user_id: PK
@@ -114,10 +119,9 @@ class BaseUserExtraPermissionMixin(Generic[PK]):
     __tablename__ = "auth_user_extra_permission_rel"
     __table_args__ = (
         PrimaryKeyConstraint("permission_id", "user_id", name="pk_user_extra_perm_rel"),
-        ForeignKeyConstraint(["user_id"], ["users.id"]),
     )
     permission_id: Mapped[str] = mapped_column(
-        ForeignKey("auth_permissions.code", ondelete="CASCADE"), primary_key=True
+        ForeignKey("auth_permissions.code", ondelete="CASCADE")
     )
     if TYPE_CHECKING:
         user_id: PK
@@ -127,7 +131,6 @@ class BaseIdentityMixin(Generic[PK]):
     __tablename__ = "auth_identities"
     __table_args__ = (
         UniqueConstraint("provider", "provider_user_id", name="uq_identity"),
-        Index("idx_identity", "provider", "provider_user_id"),
     )
 
     if TYPE_CHECKING:
@@ -142,7 +145,9 @@ class BaseIdentityMixin(Generic[PK]):
         provider: Mapped[str]
         provider_user_id: Mapped[str]
         meta_data: Mapped[dict] = mapped_column(JSON, default=dict)
-        created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+        created_at: Mapped[datetime] = mapped_column(
+            DateTime(timezone=True), server_default=func.now()
+        )
 
 
 class BaseTokenMixin(Generic[PK]):
@@ -152,11 +157,15 @@ class BaseTokenMixin(Generic[PK]):
         token_hash: str
         user_id: PK
         session_id: uuid.UUID | None
+        type: str
+        data: dict[str, Any]
+        expires_at: datetime | None
         is_active: bool
     else:
         id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
         token_hash: Mapped[str] = mapped_column(unique=True, index=True)
-        session_id: Mapped[uuid.UUID | None] = mapped_column(
-            ForeignKey("auth_sessions.id", ondelete="SET NULL")
-        )
+        session_id: Mapped[uuid.UUID | None]
+        type: Mapped[str]
+        data: Mapped[dict] = mapped_column(JSON, default=dict)
+        expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
         is_active: Mapped[bool] = mapped_column(default=True)

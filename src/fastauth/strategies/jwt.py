@@ -6,7 +6,6 @@ from ..conf import JWTSettings
 from ..core.token import TokenPayload
 from ..core.entities import PK
 from ..core.exceptions import InvalidToken, TokenExpired
-from ..utils.jwt_tokens import JWTToken
 import jwt
 
 
@@ -55,14 +54,15 @@ class JWTStrategy(Generic[PK]):
             if "exp" in raw
             else None
         )
-        session_id = uuid.UUID(raw.pop("session_id")) if ("session_id" in raw and raw['session_id'] is not None) else None
+        session_id = raw.pop("session_id", None)
 
         return TokenPayload(
             sub=sub,
+            type=raw.pop("type", ""),
             jti=jti,
             iat=iat,
             exp=exp,
-            session_id=session_id,
+            session_id=uuid.UUID(session_id) if session_id else None,
             scopes=raw.pop("scopes", []),
             claims={k: v for k, v in raw.items() if k not in self._extra_claims},
         )
@@ -70,19 +70,18 @@ class JWTStrategy(Generic[PK]):
     async def create(self, payload: TokenPayload[PK]) -> str:
         raw = dict(
             sub=str(payload.sub),
+            type=payload.type,
             jti=str(payload.jti),
             iat=payload.iat,
             exp=payload.exp,
-            session_id=str(payload.session_id),
+            session_id=str(payload.session_id) if payload.session_id else None,
             scopes=payload.scopes,
             **payload.claims,
-            **self._extra_claims
+            **self._extra_claims,
         )
-        return jwt.encode(
-            raw,
-            self._get_key(),
-            algorithm=self.settings.JWT_ALGORITHM
-        )
+        # PyJWT rejects null iat/exp
+        raw = {k: v for k, v in raw.items() if v is not None}
+        return jwt.encode(raw, self._get_key(), algorithm=self.settings.JWT_ALGORITHM)
 
     async def verify(self, token: str) -> TokenPayload[PK]:
         try:
@@ -91,12 +90,20 @@ class JWTStrategy(Generic[PK]):
             return self._build_token_payload(data)
         except jwt.ExpiredSignatureError as e:
             err = TokenExpired()
-            data = jwt.decode(token, self._get_key(), [self.settings.JWT_ALGORITHM], options={"verify_exp": False})
+            data = jwt.decode(
+                token,
+                self._get_key(),
+                [self.settings.JWT_ALGORITHM],
+                options={"verify_exp": False},
+            )
             payload = self._build_token_payload(data)
             setattr(err, "payload", payload)
             raise err from e
-        except jwt.PyJWTError as e:
+        except (jwt.PyJWTError, KeyError, ValueError) as e:
             raise InvalidToken(str(e)) from e
 
     async def revoke(self, token: str) -> None:
         return None
+
+    async def is_revoked(self, token: str) -> bool:
+        return False  # stateless, use sessions to revoke JWT tokens

@@ -30,9 +30,7 @@ def service(role_repo, permission_repo):
 
 @pytest.mark.asyncio
 async def test_get_roles(service, role_repo):
-    role_repo.roles_for.return_value = frozenset(
-        {"admin", "user"}
-    )
+    role_repo.roles_for.return_value = frozenset({"admin", "user"})
 
     result = await service.get_roles(1)
 
@@ -49,9 +47,7 @@ async def test_get_permissions(service, permission_repo):
 
     result = await service.get_permissions(1)
 
-    assert result == frozenset(
-        {"users.read", "users.write"}
-    )
+    assert result == frozenset({"users.read", "users.write"})
 
     permission_repo.permissions_for.assert_awaited_once_with(1)
 
@@ -62,12 +58,8 @@ async def test_build_security_context(
     role_repo,
     permission_repo,
 ):
-    role_repo.roles_for.return_value = frozenset(
-        {"admin"}
-    )
-    permission_repo.permissions_for.return_value = frozenset(
-        {"users.read"}
-    )
+    role_repo.roles_for.return_value = frozenset({"admin"})
+    permission_repo.permissions_for.return_value = frozenset({"users.read"})
 
     session_id = uuid.uuid4()
 
@@ -84,9 +76,7 @@ async def test_build_security_context(
     assert ctx.principal.id == 1
     assert ctx.session_id == session_id
     assert ctx.roles == frozenset({"admin"})
-    assert ctx.permissions == frozenset(
-        {"users.read", "api.access"}
-    )
+    assert ctx.permissions == frozenset({"users.read", "api.access"})
 
 
 @pytest.mark.asyncio
@@ -114,22 +104,26 @@ async def test_build_security_context_without_session(
 def test_check_permission_exact_match(service):
     ctx = SecurityContext(
         principal=Principal(id=1),
-        permissions=frozenset(
-            {"users.read", "users.write"}
-        ),
+        permissions=frozenset({"users.read", "users.write"}),
         roles=frozenset(),
-        session_id=None
+        session_id=None,
     )
 
-    assert service.check_permission(
-        ctx,
-        "users.read",
-    ) is True
+    assert (
+        service.check_permission(
+            ctx,
+            "users.read",
+        )
+        is True
+    )
 
-    assert service.check_permission(
-        ctx,
-        "users.delete",
-    ) is False
+    assert (
+        service.check_permission(
+            ctx,
+            "users.delete",
+        )
+        is False
+    )
 
 
 def test_check_permission_with_matcher(service):
@@ -146,74 +140,83 @@ def test_check_permission_with_matcher(service):
 
     ctx = SecurityContext(
         principal=Principal(id=1),
-        permissions=frozenset(
-            {"users.*"}
-        ),
+        permissions=frozenset({"users.*"}),
         roles=frozenset(),
-        session_id=None
+        session_id=None,
     )
 
     matcher = WildcardMatcher()
 
-    assert service.check_permission(
-        ctx,
-        "users.read",
-        matcher,
-    ) is True
+    assert (
+        service.check_permission(
+            ctx,
+            "users.read",
+            matcher,
+        )
+        is True
+    )
 
-    assert service.check_permission(
-        ctx,
-        "users.write",
-        matcher,
-    ) is True
+    assert (
+        service.check_permission(
+            ctx,
+            "users.write",
+            matcher,
+        )
+        is True
+    )
 
-    assert service.check_permission(
-        ctx,
-        "orders.read",
-        matcher,
-    ) is False
+    assert (
+        service.check_permission(
+            ctx,
+            "orders.read",
+            matcher,
+        )
+        is False
+    )
 
 
 def test_check_roles_match(service):
     ctx = SecurityContext(
         principal=Principal(id=1),
         permissions=frozenset(),
-        roles=frozenset(
-            {"admin", "moderator"}
-        ),
-        session_id=None
+        roles=frozenset({"admin", "moderator"}),
+        session_id=None,
     )
 
-    assert service.check_roles(
-        ctx,
-        "admin",
-    ) is True
+    assert (
+        service.check_roles(
+            ctx,
+            "admin",
+        )
+        is True
+    )
 
-    assert service.check_roles(
-        ctx,
-        "guest",
-        "moderator",
-    ) is True
+    assert (
+        service.check_roles(
+            ctx,
+            "guest",
+            "moderator",
+        )
+        is True
+    )
 
 
 def test_check_roles_no_match(service):
     ctx = SecurityContext(
         principal=Principal(id=1),
         permissions=frozenset(),
-        roles=frozenset(
-            {"user"}
-        ),
-        session_id=None
+        roles=frozenset({"user"}),
+        session_id=None,
     )
 
-    assert service.check_roles(
-        ctx,
-        "admin",
-        "moderator",
-    ) is False
-
-
-
+    assert (
+        service.check_roles(
+            ctx,
+            "admin",
+            "moderator",
+        )
+        is False
+    )
 
 
 @pytest.mark.asyncio
@@ -224,9 +227,7 @@ async def test_build_security_context_deduplicates_permissions(
 ):
     role_repo.roles_for.return_value = frozenset()
 
-    permission_repo.permissions_for.return_value = frozenset(
-        {"users.read"}
-    )
+    permission_repo.permissions_for.return_value = frozenset({"users.read"})
 
     payload = TokenPayload(
         sub=1,
@@ -235,6 +236,4 @@ async def test_build_security_context_deduplicates_permissions(
 
     ctx = await service.build_security_context(payload)
 
-    assert ctx.permissions == frozenset(
-        {"users.read"}
-    )
+    assert ctx.permissions == frozenset({"users.read"})

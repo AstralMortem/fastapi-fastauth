@@ -1,9 +1,8 @@
-import asyncio
 from typing import Generic
 import uuid
 from ..core.token import TokenPayload
 from ..core.context import Principal, SecurityContext
-from ..core.entities import UserT, PK, RoleT, PermissionT
+from ..core.entities import UserT, PK
 from ..ports.permissions import PermissionMatcher
 from ..ports.repositories import RoleRepository, PermissionRepository
 
@@ -25,9 +24,9 @@ class AuthorizationService(Generic[UserT, PK]):
         self, payload: TokenPayload[PK], session_id: uuid.UUID | None = None
     ) -> SecurityContext[PK]:
         user_id = payload.sub
-        roles, permissions = await asyncio.gather(
-            self.get_roles(user_id), self.get_permissions(user_id)
-        )
+        # Not gathered: repositories share one AsyncSession, which is not concurrency safe
+        roles = await self.get_roles(user_id)
+        permissions = await self.get_permissions(user_id)
 
         all_permissions = frozenset(payload.scopes) | permissions
         return SecurityContext(

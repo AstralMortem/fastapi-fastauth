@@ -5,7 +5,7 @@ from fastauth.ports.repositories import UserRepository
 from fastauth.utils.passwords import BasePassworHasher
 from fastauth.providers.password import PasswordProvider
 from fastauth.core.identity import IdentityData
-from fastauth.core.exceptions import AuthenticationError, UserNotFound, BadRequest
+from fastauth.core.exceptions import AuthenticationError, BadRequest
 
 
 class Credentials:
@@ -38,8 +38,7 @@ def provider(config, user_repo, hasher):
         user_repo=user_repo,
         hasher=hasher,
         login_field=config.USER_LOGIN_FIELD,
-        password_field=config.USER_PASSWORD_FIELD
-
+        password_field=config.USER_PASSWORD_FIELD,
     )
 
 
@@ -60,9 +59,7 @@ async def test_authenticate_success(provider, user_repo, hasher):
     assert result == IdentityData(
         provider="password",
         provider_user_id="id",
-        meta_data={
-            "login": "john@example.com"
-        }
+        meta_data={"login": "john@example.com"},
     )
 
     user_repo.get_by_field.assert_awaited_once_with(

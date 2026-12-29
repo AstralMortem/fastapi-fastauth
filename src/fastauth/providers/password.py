@@ -3,7 +3,7 @@ from ..core.entities import UserT, PK
 from ..utils.passwords import Argon2Hasher, BasePassworHasher
 from ..ports.repositories import UserRepository
 from ..core.identity import IdentityData
-from ..core.exceptions import AuthenticationError, BadRequest, UserNotFound
+from ..core.exceptions import AuthenticationError, BadRequest
 
 
 class PasswordCredentials(Protocol):
@@ -44,7 +44,7 @@ class PasswordProvider(Generic[UserT, PK]):
 
         is_valid, new_hash = self._hasher.check(credentials.password, stored_hash)
         if user is None or not is_valid:
-            raise AuthenticationError("Invalid credentials", "User not found")
+            raise AuthenticationError("Invalid credentials")
 
         # Update user new password hash
         if new_hash is not None:

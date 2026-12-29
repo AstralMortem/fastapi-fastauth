@@ -8,6 +8,7 @@ from .entities import PK
 @dataclass(slots=True)
 class TokenPayload(Generic[PK]):
     sub: PK
+    type: str = "access"
     jti: uuid.UUID = field(default_factory=uuid.uuid4)
     iat: datetime | None = None
     exp: datetime | None = None

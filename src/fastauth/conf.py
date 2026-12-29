@@ -1,7 +1,7 @@
 from typing import Literal
 
-from pydantic import Field, SecretStr
-from pydantic_settings import BaseSettings
+from pydantic import BaseModel, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class JWTSettings(BaseSettings):
@@ -12,23 +12,28 @@ class JWTSettings(BaseSettings):
 
 
 class RedisSettings(BaseSettings):  # only if redis strategy used
+    model_config = SettingsConfigDict(env_prefix="REDIS_")
+
     TOKEN_MAX_AGE: int = 60 * 60 * 15
     KEY_PREFIX: str = "token:"
 
 
 class CookieSettings(BaseSettings):
+    # Without a prefix PATH would be read from the shell's $PATH
+    model_config = SettingsConfigDict(env_prefix="COOKIE_")
+
     PATH: str = "/"
     DOMAIN: str | None = None
-    MAX_AGE: int = 0
+    MAX_AGE: int | None = None  # None = session cookie
     SECURE: bool = True
     HTTPONLY: bool = True
     SAMESITE: Literal["lax", "strict", "none"] = "lax"
 
 
-class OAuthProviderSettings(BaseSettings):
+class OAuthProviderSettings(BaseModel):
     CLIENT_ID: str
     CLIENT_SECRET: SecretStr
-    REDIRECT_URI: str
+    REDIRECT_URI: str | None = None  # None = built from the request url
     INCLUDE_FIELDS: list[str] = []
 
 
