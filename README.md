@@ -25,6 +25,19 @@ Highly inspired by [FastAPI Users](https://github.com/fastapi-users/fastapi-user
 * **Source Code**: <https://github.com/AstralMortem/fastapi-fastauth>
 ---
 
+## Upgrading to 1.1.3
+
+Security release, please upgrade. In 1.1.2 and older, tokens were issued without an expiration date.
+
+* Tokens now expire, and tokens issued by older versions are rejected, so users have to log in once more.
+* `SECRET_KEY` must be set.
+* `ALLOW_INACTIVE_USERS` is `False` by default, even with `DEBUG=True`.
+* Auth cookies are `Secure` and `HttpOnly` by default. On plain HTTP set `COOKIE_SECURE=False`.
+
+`DEBUG` is still `True` by default, which lets unverified users log in. Set `DEBUG=False` in production.
+
+v2.0 will have a different API. To stay on this version, pin `fastapi-fastauth<2`.
+
 ## Features
 
 * [x] Authentication:

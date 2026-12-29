@@ -70,7 +70,20 @@ def test_token_exception():
 
 def test_shortcuts(mock_settings):
     mock_settings.SECRET_KEY = "SECRET"
-    payload = JWTPayload(sub="test")
+    payload = JWTPayload(sub="test", expires_in=60)
     token = to_jwt_token(mock_settings, payload)
     decoded_payload = to_jwt_payload(mock_settings, token)
     assert decoded_payload.sub == "test"
+    assert decoded_payload.exp == decoded_payload.iat + timedelta(seconds=60)
+
+
+def test_token_without_exp_is_rejected(mock_settings):
+    token = to_jwt_token(mock_settings, JWTPayload(sub="test"))
+    with pytest.raises(FastAuthException, match=r"400"):
+        to_jwt_payload(mock_settings, token)
+
+
+def test_empty_secret_key_is_rejected(mock_settings):
+    mock_settings.SECRET_KEY = ""
+    with pytest.raises(RuntimeError, match="SECRET_KEY"):
+        to_jwt_token(mock_settings, JWTPayload(sub="test", expires_in=60))

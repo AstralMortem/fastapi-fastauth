@@ -6,7 +6,8 @@ Let`s init configuration, which we use later.
 ``` python
 from fastauth.settings import FastAuthSettings
 
-settings = FastAuthSettings()
+# SECRET_KEY is required, load it from the environment in production
+settings = FastAuthSettings(SECRET_KEY="change-me-to-a-long-random-secret")
 
 ```
 
@@ -158,6 +159,10 @@ from fastauth.transport import CookieTransport
 transport = CookieTransport(settings)
 
 ```
+
+!!! warning "Cookies over plain HTTP"
+    Cookies are `Secure` and `HttpOnly` by default. If you serve the app over plain HTTP,
+    set `COOKIE_SECURE=False`. `COOKIE_HTTPONLY` and `COOKIE_SAMESITE` are configurable too.
 
 ## FastAuth
 

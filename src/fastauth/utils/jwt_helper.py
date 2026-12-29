@@ -25,15 +25,11 @@ class JWTPayload(BaseModel):
     @classmethod
     def validate_expires_in(cls, data):
         if isinstance(data, dict):
-            exp = data.get("exp", None)
-            iat = data.get("iat", None)
             expires_in = data.get("expires_in", None)
 
-            if exp is not None:
-                return data
-
-            if iat and expires_in:
-                data["exp"] = iat + timedelta(seconds=expires_in)
+            if data.get("exp", None) is None and expires_in:
+                iat = data.get("iat", None) or now()
+                data = {**data, "iat": iat, "exp": iat + timedelta(seconds=expires_in)}
 
         return data
 
@@ -65,13 +61,21 @@ class JWTPayload(BaseModel):
             )
 
 
+def _get_secret_key(settings: FastAuthSettings) -> str:
+    if not settings.SECRET_KEY:
+        raise RuntimeError("FastAuthSettings.SECRET_KEY must be set to use JWT tokens")
+    return settings.SECRET_KEY
+
+
 def to_jwt_token(settings: FastAuthSettings, payload: JWTPayload, **kwargs) -> str:
-    return payload.to_token(settings.SECRET_KEY, settings.JWT_ALGORITHM, **kwargs)
+    return payload.to_token(_get_secret_key(settings), settings.JWT_ALGORITHM, **kwargs)
 
 
 def to_jwt_payload(settings: FastAuthSettings, token: str, **kwargs) -> JWTPayload:
+    # Tokens issued before 1.1.3 have no "exp" and would stay valid forever
+    kwargs.setdefault("options", {"require": ["exp"]})
     return JWTPayload.from_token(
-        token, settings.SECRET_KEY, settings.JWT_ALGORITHM, **kwargs
+        token, _get_secret_key(settings), settings.JWT_ALGORITHM, **kwargs
     )
 
 

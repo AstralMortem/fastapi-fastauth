@@ -103,8 +103,13 @@ class FastAuth(Generic[UM, ID]):
         return _require_all_permission
 
     def __get_token(self, token_type: TokenType):
+        if token_type == TokenType.REFRESH:
+            schema = self.transport.get_refresh_schema()
+        else:
+            schema = self.transport.get_schema()
+
         async def _check_token_internal(
-            token: str = Depends(self.transport.get_schema()),
+            token: str = Depends(schema),
             service: BaseAuthService = Depends(self.service_dep),
         ):
             return await service.verify_token(token, token_type)

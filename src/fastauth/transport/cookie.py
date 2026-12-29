@@ -8,6 +8,9 @@ class CookieTransport(BaseTransport):
     def get_schema(self):
         return APIKeyCookie(name=self.settings.COOKIE_ACCESS_TOKEN_NAME)
 
+    def get_refresh_schema(self):
+        return APIKeyCookie(name=self.settings.COOKIE_REFRESH_TOKEN_NAME)
+
     def login_response(self, payload: TokenResponse, **kwargs) -> Response:
         response = Response(status_code=204)
         response = self._set_cookie(
@@ -36,9 +39,18 @@ class CookieTransport(BaseTransport):
     def _set_cookie(
         self, response: Response, key: str, value: str, max_age: int
     ) -> Response:
-        response.set_cookie(key=key, value=value, max_age=max_age)
+        response.set_cookie(
+            key=key, value=value, max_age=max_age, **self._cookie_flags()
+        )
         return response
 
     def _remove_cookie(self, response: Response, key: str):
-        response.delete_cookie(key=key)
+        response.delete_cookie(key=key, **self._cookie_flags())
         return response
+
+    def _cookie_flags(self) -> dict:
+        return {
+            "secure": self.settings.COOKIE_SECURE,
+            "httponly": self.settings.COOKIE_HTTPONLY,
+            "samesite": self.settings.COOKIE_SAMESITE,
+        }

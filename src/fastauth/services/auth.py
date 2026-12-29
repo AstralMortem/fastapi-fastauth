@@ -94,10 +94,9 @@ class BaseAuthService(Generic[UM, ID]):
     async def create_access_token(self, user: URPM, expires_in: int | None = None):
         jti = str(uuid.uuid4())
         roles = []
+        permissions = []
         if hasattr(user, "roles"):
             roles.extend([r.name for r in user.roles])
-        permissions = []
-        if hasattr(user, "permissions"):
             for role in user.roles:
                 permissions.extend(
                     [f"{perm.resource}:{perm.action}" for perm in role.permissions]
@@ -149,6 +148,7 @@ class BaseAuthService(Generic[UM, ID]):
         await self.on_after_access_token_refresh(
             user, tokens, kwargs.get("request", None)
         )
+        return tokens
 
     async def login(self, username: str, password: str, **kwargs) -> TokenResponse:
         user = await self.user_repo.get_by_login_fields(
@@ -236,7 +236,7 @@ class BaseAuthService(Generic[UM, ID]):
             user = await self.user_repo.get_by_field("email", payload.account_email)
             if user is None:
                 # create account
-                password = self.password_helper.generate()
+                password = self.password_helper.hash(self.password_helper.generate())
                 user_payload = {
                     "email": payload.account_email,
                     "hashed_password": password,
@@ -276,9 +276,10 @@ class BaseAuthService(Generic[UM, ID]):
         self, user: UM, payload: BaseUserUpdate, safe: bool = True, **kwargs
     ) -> UM:
         for field in self.settings.USER_LOGIN_FIELDS:
-            if hasattr(payload, field):
-                user = await self.user_repo.get_by_field(field, getattr(payload, field))
-                if user is not None:
+            value = getattr(payload, field, None)
+            if value is not None:
+                existing = await self.user_repo.get_by_field(field, value)
+                if existing is not None and existing.id != user.id:
                     raise FastAuthException(
                         status.HTTP_400_BAD_REQUEST,
                         "User already exists.",
@@ -292,18 +293,16 @@ class BaseAuthService(Generic[UM, ID]):
         if safe:
             payload_dict.pop("is_active", None)
             payload_dict.pop("is_verified", None)
+            payload_dict.pop("roles", None)
 
-        if hasattr(payload_dict, "roles"):
+        if "roles" in payload_dict:
             if self.role_repo is None:
                 raise RuntimeError(
                     "To use roles you need to implement IRoleRepository and pass it to role_repo argument of BaseAuthService"
                 )
-            if safe:
-                payload_dict.pop("roles", None)
-            else:
-                payload_dict["roles"] = await self.role_repo.get_roles_by_list(
-                    payload_dict["roles"]
-                )
+            payload_dict["roles"] = await self.role_repo.get_roles_by_list(
+                payload_dict["roles"]
+            )
 
         user = await self.user_repo.update(user, payload_dict)
         await self.on_after_user_update(user, payload, kwargs.get("request", None))

@@ -20,3 +20,7 @@ class BaseTransport(ABC):
     @abstractmethod
     def get_schema(self):
         pass
+
+    def get_refresh_schema(self):
+        """Where the refresh token is read from, same place as access by default"""
+        return self.get_schema()

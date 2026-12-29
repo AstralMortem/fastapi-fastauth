@@ -1,4 +1,5 @@
 from fastapi import FastAPI
+from fastauth.exceptions import set_exception_handler
 import pytest
 from preconfig.models import Model, Role
 from preconfig.router import router
@@ -37,6 +38,7 @@ async def prepare_database():
 @pytest.fixture()
 def test_app():
     app = FastAPI()
+    set_exception_handler(app)
     app.include_router(router)
     return app
 
