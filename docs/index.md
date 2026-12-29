@@ -4,55 +4,27 @@
   <img src="https://raw.githubusercontent.com/AstralMortem/fastauth/master/logo.png?sanitize=true" alt="FastAuth">
 </p>
 
-**FastAuth** is a flexible, production-ready authentication and authorization library for [FastAPI](https://fastapi.tiangolo.com/). It provides a clean, composable architecture for handling login flows, token strategies, OAuth, RBAC, and sessions.
+**FastAuth** adds login, accounts and access control to [FastAPI](https://fastapi.tiangolo.com/). Start with a password login in a few lines and turn on more features when you need them.
 
----
-
-## Key Features
-
-- 🔑 **Multiple auth providers** — password, OAuth (any `httpx-oauth` provider), magic link
-- 🎟️ **Pluggable token strategies** — JWT, Redis opaque tokens, or database-backed tokens
-- 🚀 **Flexible transports** — Bearer header, Cookie, Query param, or request Body
-- 🛡️ **RBAC** — roles and permissions with custom matchers
-- 🔗 **Session management** — server-side sessions with revocation
-- 🪝 **Lifecycle hooks** — `on_login`, `on_logout`, `on_refresh`, `on_register`
-- 🔌 **SQLAlchemy contrib** — ready-made models, repositories, and strategies
-
----
-
-## At a Glance
+- **Login**: password, OAuth (any `httpx-oauth` client), magic link, or your own provider
+- **Tokens**: JWT, Redis or database, in a header or in cookies
+- **Accounts**: signup, email verification, password reset, `/me`
+- **Sessions**: real logout, log out everywhere, stolen refresh token detection
+- **Two-factor login** with authenticator apps
+- **RBAC**: roles and permissions
+- **Hooks** for your own code on every event
 
 ```python
-from fastapi import FastAPI
-from fastauth import FastAuth, FastAuthSettings
-from fastauth.strategies.jwt import JWTStrategy
-from fastauth.transports.bearer import BearerTransport
-from fastauth.conf import JWTSettings
+async def get_auth_service(db: SessionDep):
+    return AuthService(settings, UserRepository(db))
 
-settings = FastAuthSettings(
-    jwt=JWTSettings(JWT_SECRET_KEY="super-secret")
-)
+security = FastAuth(settings, get_auth_service, BearerTransport())
 
-security = FastAuth(
-    settings=settings,
-    auth_service_dep=build_auth_service,   # your factory
-    transports=BearerTransport(),
-)
-
-app = FastAPI()
+app.include_router(get_auth_router(security))
 
 @app.get("/me")
-async def me(ctx = security.authenticated()):
-    return {"user_id": ctx.principal.id}
+async def me(user: User = security.current_user()):
+    return user.email
 ```
 
----
-
-## Navigation
-
-| Section | What you'll find |
-|---------|-----------------|
-| [Getting Started](guide/installation.md) | Install, quick-start, and configuration reference |
-| [Core Concepts](guide/auth-flow.md) | Deep dives into each moving part |
-| [SQLAlchemy Integration](contrib/sqlalchemy.md) | Drop-in models and repositories |
-| [Reference](reference/fastauth.md) | Full API reference |
+Next: [install it](guide/installation.md) and follow the [quick start](guide/quickstart.md). Coming from v1? Read the [migration guide](guide/migration.md).

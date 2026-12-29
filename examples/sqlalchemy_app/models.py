@@ -1,17 +1,18 @@
+import uuid
+
 from fastauth.contrib.sqlalchemy.models import (
-    BaseUUIDUserMixin,
-    RBACUserMixin,
+    BaseIdentityMixin,
     BasePermissionMixin,
     BaseRoleMixin,
     BaseRolePermissionRelMixin,
-    BaseUserRoleRelMixin,
-    RelatedUUIDUserMixin,
-    BaseUserExtraPermissionMixin,
     BaseSessionMixin,
-    BaseIdentityMixin,
+    BaseUserExtraPermissionMixin,
+    BaseUserRoleRelMixin,
+    BaseUUIDUserMixin,
+    RBACUserMixin,
+    RelatedUUIDUserMixin,
 )
-from sqlalchemy.orm import Mapped, mapped_column, DeclarativeBase, relationship
-import uuid
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
 class Model(DeclarativeBase):
@@ -24,7 +25,7 @@ class PermRoleRel(BaseRolePermissionRelMixin, Model):
 
 
 # M2M user with role
-# RelatedUUIDUserMixin just set foreign key for user_id field
+# RelatedUUIDUserMixin adds the user_id foreign key
 class UserRoleRel(RelatedUUIDUserMixin, BaseUserRoleRelMixin[uuid.UUID], Model):
     pass
 
@@ -34,32 +35,32 @@ class UserPermRel(RelatedUUIDUserMixin, BaseUserExtraPermissionMixin[uuid.UUID],
     pass
 
 
-# Permission table
 class Permission(BasePermissionMixin, Model):
     pass
 
 
-# Role table
 class Role(BaseRoleMixin, Model):
     permissions: Mapped[list[Permission]] = relationship(
         secondary=PermRoleRel.__table__
     )
 
 
-# User model with UUID pk
 class User(RBACUserMixin, BaseUUIDUserMixin, Model):
     email: Mapped[str] = mapped_column(unique=True, index=True)
-    hashed_password: Mapped[str]  # For password provider
+    hashed_password: Mapped[str]
+    is_active: Mapped[bool] = mapped_column(default=True)
+    is_verified: Mapped[bool] = mapped_column(default=False)
     roles: Mapped[list[Role]] = relationship(secondary=UserRoleRel.__table__)
     extra_permissions: Mapped[list[Permission]] = relationship(
         secondary=UserPermRel.__table__
     )
 
 
+# External accounts, needed for OAuth
 class Identity(RelatedUUIDUserMixin, BaseIdentityMixin[uuid.UUID], Model):
     pass
 
 
-# Optional for session feature support
+# Makes logout and "log out everywhere" work with JWT tokens
 class Session(RelatedUUIDUserMixin, BaseSessionMixin[uuid.UUID], Model):
     pass

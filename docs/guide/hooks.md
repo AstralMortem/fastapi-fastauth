@@ -1,122 +1,50 @@
-# Lifecycle Hooks
+# Hooks
 
-Hooks let you run your own async functions when key authentication events occur — without modifying FastAuth internals.
-
----
-
-## Available Hooks
-
-| Hook | Event | Signature |
-|------|-------|-----------|
-| `on_login` | After successful login | `(tokens, user, identity, session) → None` |
-| `on_logout` | After logout | `(token_payload) → None` |
-| `on_refresh` | After token refresh | `(tokens) → None` |
-| `on_register` | After a new user is created via autoregister | `(user, identity) → None` |
-
----
-
-## Registering Hooks
-
-Hooks are registered on the `HookRegistry` that is attached to your `FastAuth` instance.
+Run your own async functions on auth events.
 
 ```python
-from fastauth import FastAuth
-
-security = FastAuth(...)
-
 @security.hooks.on_login
-async def send_login_notification(tokens, user, identity, session):
-    await email_service.send(
-        user.email,
-        subject="New login detected",
-        body=f"Provider: {identity.provider}",
-    )
-
-@security.hooks.on_logout
-async def log_logout(payload):
-    logger.info("User %s logged out (session: %s)", payload.sub, payload.session_id)
-
-@security.hooks.on_refresh
-async def track_refresh(tokens):
-    metrics.increment("token.refreshed")
-
-@security.hooks.on_register
-async def welcome_new_user(user, identity):
-    await email_service.send(user.email, subject="Welcome!")
+async def remember_login(tokens, user, identity, session):
+    ...
 ```
 
----
+| Hook | Arguments |
+|------|-----------|
+| `before_login` | provider name, credentials |
+| `on_login_failed` | provider name, credentials, error |
+| `on_login` | tokens, user, identity or `None`, session or `None` |
+| `on_refresh` | tokens |
+| `on_logout` | token payload |
+| `on_register` | user, identity or `None` |
+| `on_verification_requested` | user, token |
+| `on_verified` | user |
+| `on_password_reset_requested` | user, token |
+| `on_password_reset` | user |
+| `on_security_context` | security context, on every authenticated request |
 
-## Hook Signatures in Detail
+Hooks run before the request's database session is committed. An error in a hook fails the request.
 
-### `on_login`
+## Limit login attempts
+
+FastAuth does not limit password attempts by itself. Use the hooks with a shared store such as Redis:
 
 ```python
-type LoginHook[UserT, SessionT] = Callable[
-    [IssuedTokens, UserT, IdentityT, SessionT | None],
-    Awaitable[None]
-]
+from fastauth.core.exceptions import TooManyRequests
+
+@security.hooks.before_login
+async def limit_attempts(provider, credentials):
+    login = getattr(credentials, "login", None)
+    if login and int(await redis.get(f"failed:{login}") or 0) >= 10:
+        raise TooManyRequests()
+
+@security.hooks.on_login_failed
+async def count_failure(provider, credentials, error):
+    login = getattr(credentials, "login", None)
+    if login:
+        await redis.incr(f"failed:{login}")
+        await redis.expire(f"failed:{login}", 900)
 ```
 
-- `tokens` — the issued access and refresh tokens.
-- `user` — your user model instance.
-- `identity` — the identity record (provider + provider_user_id).
-- `session` — the opened session, or `None` if sessions are disabled.
+Two-factor codes come through the same hooks with the provider `totp` and the user id as `login`. Do not count in the request's database session, it is rolled back when the login fails.
 
-### `on_logout`
-
-```python
-type LogoutHook = Callable[[TokenPayload], Awaitable[None]]
-```
-
-- `payload` — the payload from the revoked access token.
-
-### `on_refresh`
-
-```python
-type RefreshHook = Callable[[IssuedTokens], Awaitable[None]]
-```
-
-- `tokens` — the newly issued tokens.
-
-### `on_register`
-
-```python
-type RegisterHook[UserT] = Callable[[UserT, IdentityT], Awaitable[None]]
-```
-
-- `user` — the newly created user.
-- `identity` — the associated identity.
-
----
-
-## Custom HookRegistry
-
-If you need multiple hooks per event, or want to define hooks as methods on a class, subclass `HookRegistry`:
-
-```python
-from fastauth.integration.hooks import HookRegistry
-from fastauth.core.token import IssuedTokens
-
-class AppHooks(HookRegistry):
-    async def after_login(self, tokens: IssuedTokens, user, identity, session):
-        await self._audit(user.id, "login")
-        await self._update_last_seen(user.id)
-
-    async def after_logout(self, payload):
-        await self._audit(payload.sub, "logout")
-
-    async def _audit(self, user_id, action: str):
-        ...
-
-    async def _update_last_seen(self, user_id):
-        ...
-
-security = FastAuth(
-    ...,
-    hooks=AppHooks,   # pass the class, not an instance
-)
-```
-
-!!! note
-    The `hooks` parameter to `FastAuth` accepts a **class** (not an instance). FastAuth instantiates it once and reuses it.
+To limit by IP address, use a normal FastAPI dependency: `app.include_router(get_auth_router(security), dependencies=[...])`.

@@ -1,9 +1,23 @@
+"""Run from this directory:
+
+alembic upgrade head
+python app.py
+"""
+
 import uuid
-from fastapi import Depends, FastAPI
-from fastauth.core.exceptions import FastAuthError
-from pydantic import BaseModel
-from fastauth.integration.routers.auth_router import get_auth_router
+
 import uvicorn
+from fastapi import FastAPI
+from fastauth import FastAuthError
+from fastauth.routes import (
+    get_auth_router,
+    get_reset_password_router,
+    get_sessions_router,
+    get_signup_router,
+    get_users_router,
+    get_verification_router,
+)
+from fastauth.schemas import BaseUserCreate, BaseUserRead, BaseUserUpdate
 from security import security
 
 app = FastAPI()
@@ -12,17 +26,22 @@ app = FastAPI()
 FastAuthError.register(app)
 
 
-class LoginRequest(BaseModel):
-    login: str
-    password: str
+class UserRead(BaseUserRead[uuid.UUID]):
+    is_verified: bool
 
 
-class TokenPair(BaseModel):
-    access_token: str
-    refresh_token: str | None = None
+app.include_router(get_auth_router(security))
+app.include_router(get_signup_router(security, BaseUserCreate, UserRead))
+app.include_router(get_users_router(security, UserRead, BaseUserUpdate))
+app.include_router(get_verification_router(security))
+app.include_router(get_reset_password_router(security))
+app.include_router(get_sessions_router(security))
 
 
-app.include_router(get_auth_router(security, LoginRequest, TokenPair))
+@app.get("/admin")
+async def admin(ctx=security.require_role("admin")):
+    return {"user_id": ctx.principal.id}
+
 
 if __name__ == "__main__":
     uvicorn.run(app)

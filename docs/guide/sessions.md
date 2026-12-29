@@ -1,107 +1,43 @@
 # Sessions
 
-Server-side sessions let you **invalidate all tokens** issued in a session — regardless of whether the tokens themselves have expired. This is the primary mechanism for "log out everywhere" or forced session revocation.
-
-Sessions are optional. If you don't pass a `session_svc` to `AuthService`, tokens carry no `session_id` and no session validation occurs.
-
----
-
-## How Sessions Work
-
-1. On login, `SessionService.open()` creates a session row and returns its UUID.
-2. The `session_id` is embedded in the issued `TokenPayload`.
-3. On each authenticated request, `SessionService.validate(session_id)` checks that the session still exists and `is_active=True`.
-4. On logout, `SessionService.revoke(session_id)` flips `is_active=False`, immediately invalidating all tokens in that session.
-
----
-
-## Setup
-
-### 1. Add the session model
+Without sessions a JWT token works until it expires, even after logout. Sessions add a row in the database for every login and check it on every request. **Turn them on unless you have a reason not to.**
 
 ```python
-# models.py
-import uuid
-from sqlalchemy.orm import Mapped, mapped_column
-from sqlalchemy import ForeignKey
-from fastauth.contrib.sqlalchemy.models import BaseSessionMixin
-
-class Session(BaseSessionMixin[uuid.UUID], Base):
-    # link to your user table
-    user_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("users.id", ondelete="CASCADE")
-    )
-```
-
-### 2. Create the repository
-
-```python
+from fastauth.contrib.sqlalchemy.models import BaseSessionMixin, RelatedUUIDUserMixin
 from fastauth.contrib.sqlalchemy.repositories import SASessionRepository
-from .models import Session
-import uuid
 
-class SessionRepository(SASessionRepository[Session, uuid.UUID]):
+class Session(RelatedUUIDUserMixin, BaseSessionMixin[uuid.UUID], Base):
+    pass
+
+class SessionRepository(SASessionRepository):
     model = Session
+
+async def get_auth_service(db: SessionDep):
+    return AuthService(settings, UserRepository(db), sessions=SessionRepository(db))
 ```
 
-### 3. Wire up SessionService
+After you turn them on, users have to log in again.
+
+## Manage devices
 
 ```python
-from fastauth.services.session import SessionService
+from fastauth.routes import get_sessions_router
 
-session_svc = SessionService(
-    repo=SessionRepository(db_session),
-    default_lifetime=86400,   # 24 hours in seconds
-)
+app.include_router(get_sessions_router(security))
 ```
 
-### 4. Pass it to AuthService
+| Route | |
+|-------|-|
+| `GET /auth/sessions` | List active sessions |
+| `DELETE /auth/sessions/{id}` | Close one session |
+| `DELETE /auth/sessions` | Log out everywhere |
 
-```python
-AuthService(
-    token_svc=token_svc,
-    identity_svc=identity_svc,
-    session_svc=session_svc,   # ← add this
-    providers=[...],
-)
-```
+In your own code use `service.list_sessions`, `revoke_session` and `revoke_all_sessions`.
 
----
+## Stolen refresh tokens
 
-## SessionService API
+Every refresh token works once. If one is used again, somebody has a copy, so the whole session is closed and the user has to log in.
 
-### `open(user_id, lifetime=None) → SessionT`
+This means a client must not refresh twice at the same time with the same token, for example from two browser tabs. Let one tab do it and share the result.
 
-Creates a new session for the user. `lifetime` overrides `default_lifetime`.
-
-### `validate(session_id) → SessionT`
-
-Checks the session is active. Raises `SessionRevoked` if not found or inactive.
-
-### `revoke(session_id) → None`
-
-Deactivates a single session.
-
-### `revoke_all(user_id) → None`
-
-Deactivates all active sessions for a user — useful for "log out everywhere":
-
-```python
-@app.post("/logout-all")
-async def logout_all(
-    ctx = security.authenticated(),
-    svc: AuthService = security.Service,
-):
-    await svc._session_svc.revoke_all(ctx.principal.id)
-    return {"detail": "All sessions revoked"}
-```
-
-### `list_for_user(user_id) → list[SessionT]`
-
-Returns all active sessions for a user — useful for a "manage devices" UI.
-
----
-
-## Session Expiry
-
-Sessions have an `expires_at` field set at creation time. However, **FastAuth does not automatically reject expired sessions** — it only checks `is_active`. If you want hard expiry enforcement, add a check in your `validate` override or use a background task to prune expired sessions.
+If you call `service.refresh()` yourself, catch `RefreshTokenReused` and return a response. If it reaches your database dependency as an exception, closing the session is rolled back.

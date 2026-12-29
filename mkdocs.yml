@@ -48,20 +48,17 @@ nav:
     - Installation: guide/installation.md
     - Quick Start: guide/quickstart.md
     - Configuration: guide/configuration.md
-  - Core Concepts:
-    - Authentication Flow: guide/auth-flow.md
-    - Token Strategies: guide/strategies.md
-    - Transports: guide/transports.md
-    - Providers: guide/providers.md
+    - Migration from v1: guide/migration.md
+  - Guide:
+    - How it works: guide/auth-flow.md
+    - Accounts: guide/accounts.md
+    - OAuth: guide/oauth.md
     - Sessions: guide/sessions.md
+    - Two-Factor Login: guide/two-factor.md
     - Authorization (RBAC): guide/authorization.md
     - Hooks: guide/hooks.md
-    - OAuth: guide/oauth.md
-  - SQLAlchemy Integration:
-    - Overview: contrib/sqlalchemy.md
-    - Models: contrib/models.md
-    - Repositories: contrib/repositories.md
-  - Reference:
-    - FastAuth: reference/fastauth.md
-    - Settings: reference/settings.md
-    - Exceptions: reference/exceptions.md
+  - Customization:
+    - Providers: guide/providers.md
+    - Token Strategies: guide/strategies.md
+    - Transports: guide/transports.md
+    - Database: guide/database.md

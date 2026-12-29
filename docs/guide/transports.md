@@ -1,120 +1,48 @@
 # Transports
 
-A **transport** determines *where* in an HTTP request/response the token lives. All transports satisfy the `TokenTransport` protocol:
+## Bearer
 
 ```python
-class TokenTransport(Protocol):
-    async def extract(self, request: Request) -> str | None: ...
-    async def attach(self, response: Response, token: str) -> None: ...
-    async def clear(self, response: Response) -> None: ...
+security = FastAuth(settings, get_auth_service, BearerTransport())
 ```
 
----
+Tokens are returned in the JSON body of the login. The client sends the access token as `Authorization: Bearer <token>` and the refresh token as `{"refresh_token": "..."}` to `/auth/refresh` and `/auth/logout`.
 
-## BearerTransport
-
-Reads and writes tokens in the `Authorization: Bearer <token>` header. The standard choice for API-first applications and mobile clients.
-
-```python
-from fastauth.transports.bearer import BearerTransport
-
-transport = BearerTransport()
-```
-
-`attach()` does nothing for Bearer transport — token delivery is the client's responsibility (your login response body should include the token). Use the built-in auth router, which returns tokens in the response body.
-
----
-
-## CookieTransport
-
-Reads tokens from cookies; sets `Set-Cookie` on login. Best for browser-based applications where JavaScript storage is undesirable.
+## Cookies
 
 ```python
 from fastauth.transports.cookie import CookieTransport
-from fastauth.conf import CookieSettings
 
-transport = CookieTransport(
-    cookie_config=CookieSettings(
-        SECURE=True,
-        HTTPONLY=True,
-        SAMESITE="lax",
-    ),
-    cookie_name="access_token",
-    max_age=900,    # optional override; defaults to CookieSettings.MAX_AGE
-)
+security = FastAuth(settings, get_auth_service, CookieTransport(settings))
 ```
 
-`clear()` deletes the cookie (useful in logout handlers).
+Both tokens are in `HttpOnly`, `Secure`, `SameSite=lax` cookies and not in the body. Over plain HTTP set `COOKIE_SECURE=False`.
 
----
+## Both
 
-## QueryTransport
-
-Reads the token from a URL query parameter. Useful for WebSocket connections or download links where headers are inconvenient.
+Access token in the header, refresh token in a cookie:
 
 ```python
-from fastauth.transports.query import QueryTransport
-
-transport = QueryTransport(query_name="token")
-# Reads from: GET /ws?token=<token>
-```
-
-!!! warning "Security consideration"
-    Query parameter tokens can appear in server logs and browser history. Use only where header-based transports are impractical, and keep token lifetimes short.
-
----
-
-## BodyTransport
-
-Reads the token from a JSON request body field. Parses `Content-Type: application/json` bodies.
-
-```python
-from fastauth.transports.body import BodyTransport
-
-transport = BodyTransport(field_name="access_token")
-```
-
----
-
-## Dual Transports (Access + Refresh)
-
-Pass a tuple of two transports to `FastAuth` to handle access and refresh tokens separately:
-
-```python
-from fastauth.transports.bearer import BearerTransport
-from fastauth.transports.cookie import CookieTransport
-
 security = FastAuth(
-    settings=settings,
-    auth_service_dep=build_auth_service,
-    transports=(
-        BearerTransport(),              # access token via Authorization header
-        CookieTransport(cookie_cfg, "refresh_token", max_age=86400),  # refresh via cookie
-    ),
+    settings,
+    get_auth_service,
+    BearerTransport(),
+    CookieTransport(settings, refresh=True),
 )
 ```
 
-When a single transport is passed, it handles access tokens only. Refresh tokens are then extracted via the `Body()` parameter in the built-in refresh route.
-
----
-
-## Writing a Custom Transport
-
-Implement the three methods:
+## Your own
 
 ```python
-from fastapi import Request, Response
+from fastapi.security import APIKeyHeader
 
 class HeaderTransport:
-    def __init__(self, header_name: str):
-        self._header = header_name
+    in_body = True  # return the token in the login response
+    scheme = APIKeyHeader(name="X-Token", auto_error=False)  # for the OpenAPI docs
 
     async def extract(self, request: Request) -> str | None:
-        return request.headers.get(self._header)
+        return request.headers.get("X-Token")
 
-    async def attach(self, response: Response, token: str) -> None:
-        response.headers[self._header] = token
-
-    async def clear(self, response: Response) -> None:
-        response.headers.pop(self._header, None)
+    async def attach(self, response: Response, token: str) -> None: ...
+    async def clear(self, response: Response) -> None: ...
 ```

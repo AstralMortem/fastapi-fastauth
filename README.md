@@ -18,34 +18,47 @@
 
 
 Here’s a ready-to-use, customizable solution for FastAPI with Authentication, Authorization (RBAC), and OAuth2 support.
-This solution provides token based authentication(JWT, Redis, DB), role-based access control, and OAuth2 integration.
+This solution provides token based authentication (JWT, Redis, DB), role-based access control, and OAuth2 integration.
 Highly inspired by [FastAPI Users](https://github.com/fastapi-users/fastapi-users) and [AuthX](https://github.com/yezz123/authx/tree/main):
 
 * **Documentation**: <https://astralmortem.github.io/fastapi-fastauth/>
 * **Source Code**: <https://github.com/AstralMortem/fastapi-fastauth>
 ---
 
-## V1.0 -> v2.0
+## v1 -> v2
 
-### fastapi-fastauth v1.0 is deprecated and will not be supported, if you need old code, go to [v1.0 branch](https://github.com/AstralMortem/fastapi-fastauth/tree/v1.0)!!!
+v2 has a new, simpler API. See the [migration guide](https://astralmortem.github.io/fastapi-fastauth/guide/migration/).
+Your v1 tables and passwords keep working.
 
+v1 only gets security fixes, its code is in the [v1.0 branch](https://github.com/AstralMortem/fastapi-fastauth/tree/v1.0).
+To stay on it, pin `fastapi-fastauth<2`.
 
+## Quick look
+
+```python
+async def get_auth_service(db: SessionDep):
+    return AuthService(settings, UserRepository(db))
+
+security = FastAuth(settings, get_auth_service, BearerTransport())
+
+app.include_router(get_auth_router(security))
+
+@app.get("/me")
+async def me(user: User = security.current_user()):
+    return user.email
+```
 
 ## Features
 
 * [x] Authentication:
-    * [x] Access and Refresh Token Dependencies with separated store strategy for each(JWT, Redis, Database)
-    * [x] Different Auth providers(Password, OAuth2, MagicLink and own, just extend `BaseAuthProvider` class)
-    * [x] Different Token Transports(Header, Cookie, Query)
-    * [x] Server sessions support
-* [x] Authorization:
-    * [x] Roles and Permission support(RBAC)
-    * [] Policies support (ABAC)
-* [x] DB Management:
-    * [x] Multi layered Service-Repository architecture
-    * [x] Ready to use ORM model mixins
-    * [x] Ready to use ORM repositories mixins
-    * [x] Popular ORM support:
-        * [x] SQLAlchemy support
-        * [ ] Beanie
-        * [ ] Tortoise ORM
+    * [x] Password, OAuth2, magic link, or your own provider
+    * [x] Access and refresh tokens (JWT, Redis, database)
+    * [x] Bearer and cookie transports
+    * [x] Server side sessions, log out everywhere, stolen refresh token detection
+    * [x] Two-factor login with authenticator apps (TOTP)
+    * [x] Hooks, for example to limit login attempts
+* [x] Accounts: signup, email verification, password reset, `/me`
+* [x] Authorization: roles and permissions (RBAC)
+* [x] Database:
+    * [x] SQLAlchemy models and repositories
+    * [x] Any other database, by writing a few repository methods

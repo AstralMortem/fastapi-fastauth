@@ -144,22 +144,24 @@ class SAPermissionRepository(
                 raise TypeError(f"{cls.__name__} must define '{f}' field")
 
     async def permissions_for(self, user_id: PK) -> frozenset[str]:
-        stmt = (
-            select(self.user_model)
-            .where(self.user_model.id == user_id)
-            .options(
-                selectinload(self.user_model.roles).selectinload(
-                    self.role_model.permissions
-                ),
-                selectinload(self.user_model.extra_permissions),
+        has_extra = hasattr(self.user_model, "extra_permissions")
+        load = [
+            selectinload(self.user_model.roles).selectinload(
+                self.role_model.permissions
             )
+        ]
+        if has_extra:
+            load.append(selectinload(self.user_model.extra_permissions))
+        stmt = (
+            select(self.user_model).where(self.user_model.id == user_id).options(*load)
         )
         user = await self.session.scalar(stmt)
         if user is None:
             return frozenset()
-        return frozenset(p.code for p in user.extra_permissions) | frozenset(
-            p.code for role in user.roles for p in role.permissions
-        )
+        permissions = {p.code for role in user.roles for p in role.permissions}
+        if has_extra:
+            permissions |= {p.code for p in user.extra_permissions}
+        return frozenset(permissions)
 
 
 class SATokenRepository(
