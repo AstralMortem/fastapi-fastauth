@@ -11,6 +11,7 @@ from .core.token import IssuedTokens
 from .hooks import HookRegistry
 from .ports.permissions import PermissionMatcher
 from .ports.transport import TokenTransport
+from .services.account import AccountService
 from .services.auth import AuthService
 from .transports.body import BodyTransport
 from .transports.cookie import CookieTransport
@@ -44,11 +45,19 @@ class FastAuth(Generic[UserT, PK]):
             service.hooks = self.hooks
             return service
 
+        async def account_dep(service: AuthService = Depends(service_dep)):
+            return AccountService(service)
+
         self._service_dep = service_dep
+        self._account_dep = account_dep
 
     @property
     def Service(self) -> AuthService:
         return Depends(self._service_dep)
+
+    @property
+    def Account(self) -> AccountService:
+        return Depends(self._account_dep)
 
     def authenticated(self) -> SecurityContext[PK]:
         """Any valid access token. Does not load the user, see current_user()"""

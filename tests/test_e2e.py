@@ -33,8 +33,15 @@ from fastauth.contrib.sqlalchemy.repositories import (
 )
 from fastauth.contrib.sqlalchemy.strategy import SAStrategy
 from fastauth.providers.oauth import OAuthProvider
-from fastauth.routes import get_auth_router
+from fastauth.routes import (
+    get_auth_router,
+    get_reset_password_router,
+    get_signup_router,
+    get_users_router,
+    get_verification_router,
+)
 from fastauth.routes.oauth import get_oauth_router
+from fastauth.schemas import BaseUserCreate, BaseUserRead, BaseUserUpdate
 from fastauth.transports.bearer import BearerTransport
 from fastauth.transports.cookie import CookieTransport
 from fastauth.utils.passwords import default_hasher
@@ -70,10 +77,28 @@ class User(BaseUUIDUserMixin, Base):
     email: Mapped[str]
     hashed_password: Mapped[str | None]
     is_active: Mapped[bool] = mapped_column(default=True)
+    is_verified: Mapped[bool] = mapped_column(default=False)
     roles: Mapped[list[Role]] = relationship(secondary=UserRole.__table__)
     extra_permissions: Mapped[list[Permission]] = relationship(
         secondary=UserPermission.__table__
     )
+
+
+class UserRead(BaseUserRead[uuid.UUID]):
+    is_active: bool
+    is_verified: bool
+
+
+class UserCreate(BaseUserCreate):
+    # A careless schema must not let users promote themselves
+    is_verified: bool = False
+    hashed_password: str | None = None
+
+
+class UserUpdate(BaseUserUpdate):
+    is_active: bool | None = None
+    is_verified: bool | None = None
+    password: str | None = None
 
 
 class Identity(RelatedUUIDUserMixin, BaseIdentityMixin[uuid.UUID], Base):
@@ -196,9 +221,23 @@ def app(sessionmaker, transport, strategy):
     )
 
     app = FastAPI()
+    app.state.sent = sent = {}
+
+    @security.hooks.on_verification_requested
+    async def send_verification(user, token):
+        sent["verification"] = token
+
+    @security.hooks.on_password_reset_requested
+    async def send_reset(user, token):
+        sent["reset"] = token
+
     FastAuthError.register(app)
     app.include_router(get_auth_router(security))
     app.include_router(get_oauth_router(security))
+    app.include_router(get_signup_router(security, UserCreate, UserRead))
+    app.include_router(get_users_router(security, UserRead, UserUpdate))
+    app.include_router(get_verification_router(security))
+    app.include_router(get_reset_password_router(security))
 
     @app.get("/ctx")
     async def ctx(ctx=security.authenticated()):
@@ -401,3 +440,91 @@ async def test_logout_with_expired_access_token(client, user):
 
 def test_openapi_has_security_scheme(app):
     assert app.openapi()["components"]["securitySchemes"]
+
+
+@pytest.mark.asyncio
+async def test_signup_and_verify(client, app, monkeypatch):
+    monkeypatch.setattr(settings, "REQUIRE_VERIFIED_USER", True)
+    body = {
+        "email": "new@example.com",
+        "password": "long enough",
+        "is_verified": True,
+        "hashed_password": "x",
+    }
+    response = await client.http.post("/auth/signup", json=body)
+    assert response.status_code == 201
+    assert response.json()["is_verified"] is False
+    assert (await client.http.post("/auth/signup", json=body)).status_code == 400
+    assert (await client.login("new@example.com", "long enough")).status_code == 401
+
+    for email in ("new@example.com", "nobody@example.com"):
+        response = await client.http.post(
+            "/auth/request-verification", json={"email": email}
+        )
+        assert response.status_code == 202
+    token = app.state.sent["verification"]
+    assert (await client.get("/ctx", token)).status_code == 401
+    response = await client.http.post("/auth/verify", json={"token": token})
+    assert response.status_code == 204
+    assert (await client.login("new@example.com", "long enough")).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_update_me(client, app, user):
+    await client.login()
+    await client.http.post("/auth/request-verification", json={"email": user.email})
+    response = await client.request(
+        "PATCH",
+        "/users/me",
+        json={
+            "email": "new@example.com",
+            "is_active": False,
+            "is_verified": True,
+            "password": "ignored",
+        },
+    )
+    assert response.status_code == 200
+    me = (await client.get("/users/me")).json()
+    assert me == response.json()
+    assert me["email"] == "new@example.com"
+    assert me["is_active"] is True and me["is_verified"] is False
+
+    # The token was sent to the old email
+    response = await client.http.post(
+        "/auth/verify", json={"token": app.state.sent["verification"]}
+    )
+    assert response.status_code == 401
+
+    # Own email and null are ignored, the email of another user is an error
+    await client.http.post(
+        "/auth/signup", json={"email": "b@example.com", "password": "long enough"}
+    )
+    for email, status in (
+        ("new@example.com", 200),
+        (None, 200),
+        ("b@example.com", 400),
+    ):
+        response = await client.request("PATCH", "/users/me", json={"email": email})
+        assert response.status_code == status
+    assert (await client.login("new@example.com")).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_password_reset(client, app, user):
+    await client.login()
+    for email in (user.email, "nobody@example.com"):
+        response = await client.http.post(
+            "/auth/forgot-password", json={"email": email}
+        )
+        assert response.status_code == 202
+
+    body = {"token": app.state.sent["reset"], "new_password": "new password"}
+    response = await client.http.post("/auth/reset-password", json=body)
+    assert response.status_code == 204
+    assert (await client.get("/ctx")).status_code == 401  # sessions are closed
+    assert (await client.login()).status_code == 401
+    assert (await client.login(password="new password")).status_code == 200
+
+    # The token works only once
+    response = await client.http.post("/auth/reset-password", json=body)
+    assert response.status_code == 401

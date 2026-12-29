@@ -17,6 +17,10 @@ class FastAuthSettings(BaseSettings):
 
     USER_LOGIN_FIELD: str = "email"
     USER_PASSWORD_FIELD: str = "hashed_password"
+    # Users with is_verified=False cannot log in
+    REQUIRE_VERIFIED_USER: bool = False
+    VERIFICATION_TOKEN_EXPIRE_SECONDS: int = 60 * 60 * 24
+    RESET_TOKEN_EXPIRE_SECONDS: int = 60 * 60
 
     # Create a user on the first login with an unknown OAuth account
     AUTOREGISTER_USER: bool = False

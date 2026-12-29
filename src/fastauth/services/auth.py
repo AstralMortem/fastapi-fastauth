@@ -243,10 +243,19 @@ class AuthService(Generic[UserT, PK]):
         )
         return IssuedTokens(*access, *refresh)
 
-    @staticmethod
-    def _check_user(user: UserT | None) -> None:
+    async def revoke_all_sessions(self, user_id: PK) -> None:
+        """Log out everywhere. Does nothing if sessions are not enabled"""
+        if self._sessions is not None:
+            for session in await self._sessions.list_for_user(user_id):
+                await self._sessions.revoke(session.id)
+
+    def _check_user(self, user: UserT | None) -> None:
         if user is None or not getattr(user, "is_active", True):
             raise AuthenticationError("User not found or inactive")
+        if self.settings.REQUIRE_VERIFIED_USER and not getattr(
+            user, "is_verified", True
+        ):
+            raise AuthenticationError("User is not verified")
 
     async def _open_session(self, user_id: PK) -> SessionT | None:
         if self._sessions is None:

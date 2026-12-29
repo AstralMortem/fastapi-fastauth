@@ -34,6 +34,22 @@ class HookRegistry:
         """(security context), on every authenticated request"""
         return self._register("on_security_context", fn)
 
+    def on_verification_requested(self, fn: Hook) -> Hook:
+        """(user, token), send the token to the user"""
+        return self._register("on_verification_requested", fn)
+
+    def on_verified(self, fn: Hook) -> Hook:
+        """(user)"""
+        return self._register("on_verified", fn)
+
+    def on_password_reset_requested(self, fn: Hook) -> Hook:
+        """(user, token), send the token to the user"""
+        return self._register("on_password_reset_requested", fn)
+
+    def on_password_reset(self, fn: Hook) -> Hook:
+        """(user)"""
+        return self._register("on_password_reset", fn)
+
     async def emit(self, event: str, /, *args) -> None:
         for hook in self._hooks.get(event, ()):
             await hook(*args)
