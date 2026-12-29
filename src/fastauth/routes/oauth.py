@@ -1,12 +1,18 @@
+import secrets
+import uuid
+
 from fastauth import FastAuth
 from httpx_oauth.oauth2 import BaseOAuth2, OAuth2Token
 from httpx_oauth.integrations.fastapi import OAuth2AuthorizeCallback
-from fastapi import Query, Depends, Request
+from fastapi import Query, Depends, Request, Response
 from fastauth.utils.router import default_router
 from fastauth.exceptions import FastAuthException, status
 from fastauth.schemas.oauth import OAuth2AuthorizeResponse, OAuthCreate
 from fastauth.services import BaseAuthService
 from fastauth.utils.jwt_helper import JWTPayload, to_jwt_payload, to_jwt_token
+
+
+STATE_COOKIE = "fastauth_oauth_state"
 
 
 def get_oauth_router(
@@ -32,13 +38,16 @@ def get_oauth_router(
         )
 
     @router.get("/authorize", response_model=OAuth2AuthorizeResponse)
-    async def authorize(request: Request, scopes: list[str] = Query(default=[])):
+    async def authorize(
+        request: Request, response: Response, scopes: list[str] = Query(default=[])
+    ):
         if redirect_url is not None:  # pragma: no cover
             authorize_redirect_url = redirect_url
         else:
             authorize_redirect_url = str(request.url_for(callback_route_name))
         state_payload = JWTPayload(
-            sub="",
+            sub=client.name,
+            jti=str(uuid.uuid4()),
             expires_in=security.settings.STATE_TOKEN_EXPIRE_SECONDS,
             aud=security.settings.STATE_TOKEN_AUDIENCE,
         )
@@ -47,6 +56,15 @@ def get_oauth_router(
             authorize_redirect_url,
             state,
             scopes,
+        )
+        # Proves in the callback that the login was started by the same browser
+        response.set_cookie(
+            STATE_COOKIE,
+            state_payload.jti,
+            max_age=security.settings.STATE_TOKEN_EXPIRE_SECONDS,
+            httponly=True,
+            secure=security.settings.COOKIE_SECURE,
+            samesite="lax",
         )
         return OAuth2AuthorizeResponse(authorization_url=authorization_url)
 
@@ -57,6 +75,19 @@ def get_oauth_router(
         service: BaseAuthService = Depends(security.service_dep),
     ):
         token, state = access_token_state
+        state_payload = to_jwt_payload(
+            security.settings, state, audience=security.settings.STATE_TOKEN_AUDIENCE
+        )
+        nonce = request.cookies.get(STATE_COOKIE, "")
+        if state_payload.sub != client.name or not secrets.compare_digest(
+            (state_payload.jti or "").encode(), nonce.encode()
+        ):
+            raise FastAuthException(
+                status.HTTP_400_BAD_REQUEST,
+                "OAuth Error",
+                "Login was started in another browser or has expired",
+            )
+
         account_id, account_email = await client.get_id_email(token["access_token"])
         if account_email is None:
             raise FastAuthException(
@@ -64,11 +95,6 @@ def get_oauth_router(
                 "OAuth Error",
                 "OAuth does not provide an account email",
             )
-
-        # Try decode state token
-        to_jwt_payload(
-            security.settings, state, audience=security.settings.STATE_TOKEN_AUDIENCE
-        )
 
         oauth_payload = OAuthCreate(
             oauth_name=client.name,
@@ -80,7 +106,10 @@ def get_oauth_router(
         )
 
         user = await service.oauth_callback(oauth_payload, associate_with_email)
+        user = await service.verify_user(user)
         tokens = await service.create_tokens(user)
-        return security.transport.login_response(tokens)
+        response = security.transport.login_response(tokens)
+        response.delete_cookie(STATE_COOKIE)
+        return response
 
     return router
