@@ -1,5 +1,6 @@
+import json
+
 from fastapi import Request, Response
-import orjson
 
 
 class BodyTransport:
@@ -9,14 +10,12 @@ class BodyTransport:
         self._field_name = field_name
 
     async def extract(self, request: Request) -> str | None:
-        ct = request.headers.get("Content-Type")
-        if ct and "json" in ct.lower():
-            try:
-                body = orjson.loads(await request.body())
-            except orjson.JSONDecodeError:
-                return None
-            return body.get(self._field_name) if isinstance(body, dict) else None
-        return None
+        try:
+            body = await request.json()
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return None
+        token = body.get(self._field_name) if isinstance(body, dict) else None
+        return token if isinstance(token, str) else None
 
     async def attach(self, response: Response, token: str) -> None:
         """The token is delivered in the response body"""

@@ -1,48 +1,33 @@
 from typing import Literal
 
-from pydantic import BaseModel, SecretStr
-from pydantic_settings import BaseSettings, SettingsConfigDict
-
-
-class JWTSettings(BaseSettings):
-    JWT_SECRET_KEY: SecretStr
-    JWT_ALGORITHM: str = "HS256"
-    ACCESS_LIFETIME: int = 60 * 15
-    REFRESH_LIFETIME: int = 60 * 60 * 24
-
-
-class RedisSettings(BaseSettings):  # only if redis strategy used
-    model_config = SettingsConfigDict(env_prefix="REDIS_")
-
-    TOKEN_MAX_AGE: int = 60 * 60 * 15
-    KEY_PREFIX: str = "token:"
-
-
-class CookieSettings(BaseSettings):
-    # Without a prefix PATH would be read from the shell's $PATH
-    model_config = SettingsConfigDict(env_prefix="COOKIE_")
-
-    PATH: str = "/"
-    DOMAIN: str | None = None
-    MAX_AGE: int | None = None  # None = session cookie
-    SECURE: bool = True
-    HTTPONLY: bool = True
-    SAMESITE: Literal["lax", "strict", "none"] = "lax"
-
-
-class OAuthProviderSettings(BaseModel):
-    CLIENT_ID: str
-    CLIENT_SECRET: SecretStr
-    REDIRECT_URI: str | None = None  # None = built from the request url
-    INCLUDE_FIELDS: list[str] = []
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings
 
 
 class FastAuthSettings(BaseSettings):
-    jwt: JWTSettings | None = None
-    cookie: CookieSettings | None = None
-    oauth: dict[str, OAuthProviderSettings] = {}
+    # Signs JWT tokens and the OAuth state
+    SECRET_KEY: SecretStr = Field(min_length=32)
+    JWT_ALGORITHM: Literal["HS256", "HS384", "HS512"] = "HS256"
 
-    AUTOREGISTER_USER: bool = False
+    ACCESS_TOKEN_EXPIRE_SECONDS: int = 60 * 15
+    REFRESH_TOKEN_EXPIRE_SECONDS: int = 60 * 60 * 24
+    USE_REFRESH_TOKEN: bool = True
+    # Refreshing does not prolong the session, users log in again after this time
+    SESSION_EXPIRE_SECONDS: int = 60 * 60 * 24 * 30
+
     USER_LOGIN_FIELD: str = "email"
     USER_PASSWORD_FIELD: str = "hashed_password"
-    STATE_TOKEN_LIFETIME: int = 60 * 10
+
+    # Create a user on the first login with an unknown OAuth account
+    AUTOREGISTER_USER: bool = False
+    # Only enable if every OAuth provider you use verifies emails
+    OAUTH_ASSOCIATE_BY_EMAIL: bool = False
+    STATE_TOKEN_EXPIRE_SECONDS: int = 60 * 10
+
+    COOKIE_ACCESS_TOKEN_NAME: str = "access_token"
+    COOKIE_REFRESH_TOKEN_NAME: str = "refresh_token"
+    COOKIE_PATH: str = "/"
+    COOKIE_DOMAIN: str | None = None
+    COOKIE_SECURE: bool = True  # set False to use cookies over plain HTTP
+    COOKIE_HTTPONLY: bool = True
+    COOKIE_SAMESITE: Literal["lax", "strict", "none"] = "lax"

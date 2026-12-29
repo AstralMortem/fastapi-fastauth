@@ -1,21 +1,21 @@
-from typing import Generic
 import secrets
 import hashlib
 from fastauth.core.token import TokenPayload
-from fastauth.core.entities import PK
 from fastauth.core.exceptions import InvalidToken
 from fastauth.utils.time import is_expired
 from .repositories import SATokenRepository
 
 
-class SAStrategy(Generic[PK]):
+class SAStrategy:
+    revocable = True
+
     def __init__(self, repo: SATokenRepository):
         self._repo = repo
 
     def _hash(self, token: str) -> str:
         return hashlib.sha256(token.encode()).hexdigest()
 
-    async def create(self, payload: TokenPayload[PK]) -> str:
+    async def create(self, payload: TokenPayload) -> str:
         token = secrets.token_urlsafe(32)
         await self._repo.create(
             {
@@ -30,7 +30,7 @@ class SAStrategy(Generic[PK]):
         )
         return token
 
-    async def verify(self, token: str) -> TokenPayload[PK]:
+    async def verify(self, token: str) -> TokenPayload:
         row = await self._repo.get_by_token_hash(self._hash(token))
         if row is None or not row.is_active or is_expired(row.expires_at):
             raise InvalidToken()
@@ -46,7 +46,3 @@ class SAStrategy(Generic[PK]):
 
     async def revoke(self, token: str) -> None:
         await self._repo.revoke(self._hash(token))
-
-    async def is_revoked(self, token: str) -> bool:
-        row = await self._repo.get_by_token_hash(self._hash(token))
-        return row is None or not row.is_active

@@ -6,13 +6,11 @@ class BearerTransport:
     in_body = True
 
     def __init__(self):
-        self._token = HTTPBearer(auto_error=False)
+        self.scheme = HTTPBearer(auto_error=False)
 
     async def extract(self, request: Request) -> str | None:
-        credentials = await self._token(request)
-        if credentials is None:
-            return None
-        return credentials.credentials
+        credentials = await self.scheme(request)
+        return credentials.credentials if credentials else None
 
     async def attach(self, response: Response, token: str) -> None:
         """The token is delivered in the response body"""

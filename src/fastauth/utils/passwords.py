@@ -1,42 +1,32 @@
-from typing import Protocol
-from argon2 import PasswordHasher as _Argon2
+from functools import cached_property
+
+from pwdlib import PasswordHash
+from pwdlib.exceptions import UnknownHashError
+from pwdlib.hashers.argon2 import Argon2Hasher
+from pwdlib.hashers.bcrypt import BcryptHasher
 
 
-class BasePassworHasher(Protocol):
-    def hash(self, password: str) -> str: ...
-    def verify(self, plain: str, hash: str) -> bool: ...
-    def check(self, plain: str, hash: str) -> tuple[bool, str | None]: ...
-    def dummy(sefl) -> str:
-        """
-        Return a pre-computed hash of an arbitrary string.
-        Used to run check() even when user is not found
-        so response time is identical regardless of user existence.
-        """
+class PasswordHasher:
+    """Hashes with Argon2. Bcrypt hashes are accepted and upgraded on login."""
 
-
-class Argon2Hasher:
-    _DUMMY_HASH: str | None = None
-
-    def __init__(self, **params):
-        self._hasher = _Argon2(**params)
-        if Argon2Hasher._DUMMY_HASH is None:
-            Argon2Hasher._DUMMY_HASH = self._hasher.hash("__dummy__")
+    def __init__(self, password_hash: PasswordHash | None = None):
+        self._hash = password_hash or PasswordHash((Argon2Hasher(), BcryptHasher()))
 
     def hash(self, password: str) -> str:
-        return self._hasher.hash(password)
+        return self._hash.hash(password)
 
-    def verify(self, plain: str, hash: str) -> bool:
+    def check(self, plain: str, hashed: str) -> tuple[bool, str | None]:
+        """Return (is valid, new hash if the stored one is outdated)"""
         try:
-            return self._hasher.verify(hash, plain)
-        except Exception:
-            return False
+            return self._hash.verify_and_update(plain, hashed)
+        except UnknownHashError:
+            return False, None
 
-    def check(self, plain: str, hash: str) -> tuple[bool, str | None]:
-        is_valid = self.verify(plain, hash)
-        rehashed = None
-        if self._hasher.check_needs_rehash(hash):
-            rehashed = self.hash(plain)
-        return is_valid, rehashed
+    @cached_property
+    def dummy(self) -> str:
+        """Checked when the user does not exist, so response time does not reveal it"""
+        return self.hash("__dummy__")
 
-    def dummy(self):
-        return self._DUMMY_HASH
+
+# Shared, because services are created on every request and dummy is slow to compute
+default_hasher = PasswordHasher()

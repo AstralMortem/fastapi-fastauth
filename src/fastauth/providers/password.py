@@ -1,9 +1,11 @@
+import asyncio
 from typing import Generic, Protocol
-from ..core.entities import UserT, PK
-from ..utils.passwords import Argon2Hasher, BasePassworHasher
-from ..ports.repositories import UserRepository
+
+from ..core.entities import PK, UserT
+from ..core.exceptions import AuthenticationError
 from ..core.identity import IdentityData
-from ..core.exceptions import AuthenticationError, BadRequest
+from ..ports.repositories import UserRepository
+from ..utils.passwords import PasswordHasher, default_hasher
 
 
 class PasswordCredentials(Protocol):
@@ -16,42 +18,29 @@ class PasswordProvider(Generic[UserT, PK]):
 
     def __init__(
         self,
-        user_repo: UserRepository[UserT, PK],
-        hasher: BasePassworHasher = Argon2Hasher(),
+        users: UserRepository[UserT, PK],
+        hasher: PasswordHasher = default_hasher,
         *,
         login_field: str = "email",
         password_field: str = "hashed_password",
     ):
-        self._user_repo = user_repo
+        self._users = users
         self._hasher = hasher
         self._login_field = login_field
         self._password_field = password_field
 
     async def authenticate(self, credentials: PasswordCredentials) -> IdentityData:
-        user = await self._user_repo.get_by_field(self._login_field, credentials.login)
+        user = await self._users.get_by_field(self._login_field, credentials.login)
+        stored = getattr(user, self._password_field) if user is not None else None
 
-        dummy_hash = self._hasher.dummy()
-        stored_hash = (
-            getattr(user, self._password_field, None)
-            if user is not None
-            else dummy_hash
+        # Hashing is slow on purpose, keep it off the event loop
+        is_valid, new_hash = await asyncio.to_thread(
+            self._hasher.check, credentials.password, stored or self._hasher.dummy
         )
-
-        if stored_hash is None:
-            raise BadRequest(
-                f"Password field {self._password_field} not found on user model"
-            )
-
-        is_valid, new_hash = self._hasher.check(credentials.password, stored_hash)
-        if user is None or not is_valid:
+        if user is None or stored is None or not is_valid:
             raise AuthenticationError("Invalid credentials")
 
-        # Update user new password hash
         if new_hash is not None:
-            user = await self._user_repo.update(user, {self._password_field: new_hash})
+            user = await self._users.update(user, {self._password_field: new_hash})
 
-        return IdentityData(
-            provider=self.provider_name,
-            provider_user_id=str(getattr(user, "id")),
-            meta_data={"login": credentials.login},
-        )
+        return IdentityData(self.provider_name, str(user.id), user_id=user.id)

@@ -1,115 +1,127 @@
-from typing import Callable, Awaitable, Generic
+from typing import Any, Callable, Generic
+
 from fastapi import Depends, Request, Response
 from fastapi.responses import JSONResponse
+
 from .conf import FastAuthSettings
-from .services.auth import AuthService
-from .ports.transport import TokenTransport
-from .utils.di import inject_signature
-from .core.exceptions import AuthenticationError, AuthorizationError
 from .core.context import SecurityContext
-from .core.entities import UserT, PK
+from .core.entities import PK, UserT
+from .core.exceptions import AuthenticationError, AuthorizationError
 from .core.token import IssuedTokens
+from .hooks import HookRegistry
 from .ports.permissions import PermissionMatcher
-from .integration.hooks import HookRegistry
+from .ports.transport import TokenTransport
+from .services.auth import AuthService
 from .transports.body import BodyTransport
+from .transports.cookie import CookieTransport
 
 
 class FastAuth(Generic[UserT, PK]):
     def __init__(
         self,
         settings: FastAuthSettings,
-        auth_service_dep: Callable[[FastAuthSettings, HookRegistry], AuthService],
-        *,
-        transports: TokenTransport | tuple[TokenTransport, TokenTransport],
-        hooks: type[HookRegistry] = HookRegistry,
+        get_auth_service: Callable[..., Any],
+        transport: TokenTransport,
+        refresh_transport: TokenTransport | None = None,
     ):
+        """
+        :param get_auth_service: FastAPI dependency that returns AuthService
+        :param refresh_transport: a cookie if transport is a cookie, otherwise the
+            "refresh_token" field of the JSON body
+        """
         self.settings = settings
-        self._hooks_registry = hooks()
-        self.auth_service_dep = self._build_callable(auth_service_dep)
+        self.hooks = HookRegistry()
+        self.transport = transport
+        if refresh_transport is None:
+            refresh_transport = (
+                CookieTransport(settings, refresh=True)
+                if isinstance(transport, CookieTransport)
+                else BodyTransport("refresh_token")
+            )
+        self.refresh_transport = refresh_transport
 
-        if isinstance(transports, tuple):
-            self._access_transport, self._refresh_transport = transports
-        else:
-            self._access_transport = transports
-            self._refresh_transport = None
+        async def service_dep(service: AuthService = Depends(get_auth_service)):
+            service.hooks = self.hooks
+            return service
 
-    def _build_callable(self, service_dep: Callable):
-        service_dep = inject_signature(service_dep, FastAuthSettings, self.settings)
-        service_dep = inject_signature(service_dep, HookRegistry, self._hooks_registry)
-        return service_dep
+        self._service_dep = service_dep
 
-    def authenticated(self) -> Depends:
+    @property
+    def Service(self) -> AuthService:
+        return Depends(self._service_dep)
+
+    def authenticated(self) -> SecurityContext[PK]:
+        """Any valid access token. Does not load the user, see current_user()"""
+
         async def dep(
-            request: Request, svc: AuthService = Depends(self.auth_service_dep)
+            request: Request,
+            service: AuthService = self.Service,
+            _=Depends(self.transport.scheme),  # only for the OpenAPI docs
         ):
-            token = await self._access_transport.extract(request)
+            token = await self.transport.extract(request)
             if not token:
                 raise AuthenticationError()
-            return await svc.get_security_context(token)
+            return await service.get_security_context(token)
 
         return Depends(dep)
 
-    def current_user(
-        self, get_user: Callable[[SecurityContext[PK]], Awaitable[UserT]]
-    ) -> Depends:
-        async def dep(ctx: SecurityContext[PK] = self.authenticated()):
-            return await get_user(ctx)
+    def current_user(self) -> UserT:
+        """The user from the database, rejects inactive users"""
+
+        async def dep(
+            ctx: SecurityContext[PK] = self.authenticated(),
+            service: AuthService = self.Service,
+        ):
+            return await service.get_user(ctx.principal.id)
 
         return Depends(dep)
 
-    def require_role(self, *roles: str) -> Depends:
+    def require_role(self, *roles: str) -> SecurityContext[PK]:
+        """At least one of the roles"""
+
         async def dep(ctx: SecurityContext[PK] = self.authenticated()):
-            if not any(r in ctx.roles for r in roles):
+            if ctx.roles.isdisjoint(roles):
                 raise AuthorizationError()
             return ctx
 
         return Depends(dep)
 
     def require_permission(
-        self, perm: str, matcher: PermissionMatcher | None = None
-    ) -> Depends:
+        self,
+        *permissions: str,
+        any_of: bool = False,
+        matcher: PermissionMatcher | None = None,
+    ) -> SecurityContext[PK]:
+        """All of the permissions, or at least one with any_of=True"""
+
+        def has(ctx: SecurityContext[PK], required: str) -> bool:
+            if matcher is None:
+                return required in ctx.permissions
+            return any(matcher.matches(p, required) for p in ctx.permissions)
+
         async def dep(ctx: SecurityContext[PK] = self.authenticated()):
-            if matcher:
-                granted = any(matcher.matches(p, perm) for p in ctx.permissions)
-            else:
-                granted = perm in ctx.permissions
-            if not granted:
+            if not (any if any_of else all)(has(ctx, p) for p in permissions):
                 raise AuthorizationError()
             return ctx
 
         return Depends(dep)
 
     async def login_response(self, tokens: IssuedTokens) -> Response:
-        """Deliver tokens through the transports, in the body unless they are cookies"""
+        """Tokens go to the JSON body, except those the transport puts in cookies"""
         body = {"token_type": "bearer"}
-        if self._access_transport.in_body:
+        if self.transport.in_body:
             body["access_token"] = tokens.access_token
-        if tokens.refresh_token and (
-            self._refresh_transport is None or self._refresh_transport.in_body
-        ):
+        if tokens.refresh_token and self.refresh_transport.in_body:
             body["refresh_token"] = tokens.refresh_token
 
         response = JSONResponse(body, headers={"Cache-Control": "no-store"})
-        await self._access_transport.attach(response, tokens.access_token)
-        if self._refresh_transport and tokens.refresh_token:
-            await self._refresh_transport.attach(response, tokens.refresh_token)
+        await self.transport.attach(response, tokens.access_token)
+        if tokens.refresh_token:
+            await self.refresh_transport.attach(response, tokens.refresh_token)
         return response
 
     async def logout_response(self) -> Response:
         response = Response(status_code=204)
-        await self._access_transport.clear(response)
-        if self._refresh_transport:
-            await self._refresh_transport.clear(response)
+        await self.transport.clear(response)
+        await self.refresh_transport.clear(response)
         return response
-
-    async def extract_refresh_token(self, request: Request) -> str | None:
-        transport = self._refresh_transport or BodyTransport("refresh_token")
-        return await transport.extract(request)
-
-    @property
-    def Service(self) -> AuthService:
-        return Depends(self.auth_service_dep)
-
-    @property
-    def hooks(self):
-        return self._hooks_registry

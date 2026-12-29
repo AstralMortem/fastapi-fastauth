@@ -1,0 +1,39 @@
+from collections import defaultdict
+from typing import Any, Awaitable, Callable
+
+type Hook = Callable[..., Awaitable[Any]]
+
+
+class HookRegistry:
+    """Decorators to run your async functions on auth events"""
+
+    def __init__(self):
+        self._hooks: dict[str, list[Hook]] = defaultdict(list)
+
+    def _register(self, event: str, fn: Hook) -> Hook:
+        self._hooks[event].append(fn)
+        return fn
+
+    def on_login(self, fn: Hook) -> Hook:
+        """(tokens, user, identity or None, session or None)"""
+        return self._register("on_login", fn)
+
+    def on_logout(self, fn: Hook) -> Hook:
+        """(token payload)"""
+        return self._register("on_logout", fn)
+
+    def on_refresh(self, fn: Hook) -> Hook:
+        """(tokens)"""
+        return self._register("on_refresh", fn)
+
+    def on_register(self, fn: Hook) -> Hook:
+        """(user, identity or None)"""
+        return self._register("on_register", fn)
+
+    def on_security_context(self, fn: Hook) -> Hook:
+        """(security context), on every authenticated request"""
+        return self._register("on_security_context", fn)
+
+    async def emit(self, event: str, /, *args) -> None:
+        for hook in self._hooks.get(event, ()):
+            await hook(*args)

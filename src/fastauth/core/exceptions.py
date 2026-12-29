@@ -77,20 +77,20 @@ class IdentityNotFound(NotFound):
     message = "Identity not found"
 
 
-class TokenRevoked(AuthenticationError):
-    pass
-
-
 class SessionRevoked(AuthenticationError):
-    pass
+    message = "Session expired or revoked"
 
 
 class InvalidToken(AuthenticationError):
-    pass
+    message = "Invalid token"
 
 
 class TokenExpired(InvalidToken):
     message = "Token expired"
+
+    def __init__(self, message: str | None = None, payload: Any = None):
+        super().__init__(message)
+        self.payload = payload
 
 
 class DisabledFeature(FastAuthError):

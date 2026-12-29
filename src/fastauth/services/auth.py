@@ -1,150 +1,273 @@
-from typing import Any, Awaitable, Callable, Generic
+import uuid
+from typing import Any, Callable, Generic
 
-from ..core.entities import UserT, PK, SessionT, IdentityT
-from ..core.token import IssuedTokens, TokenPayload
-from ..core.identity import IdentityData
-from ..ports.provider import AuthProvider
+from ..conf import FastAuthSettings
 from ..core.context import Principal, SecurityContext
-from ..core.exceptions import DisabledFeature, TokenExpired, TokenRevoked
-from .token import TokenService
-from .identity import IdentityService
-from .session import SessionService
-from .authorization import AuthorizationService
-from ..integration.hooks import HookRegistry
+from ..core.entities import PK, SessionT, UserT
+from ..core.exceptions import (
+    AuthenticationError,
+    DisabledFeature,
+    InvalidToken,
+    NotFound,
+    SessionRevoked,
+    TokenExpired,
+)
+from ..core.token import IssuedTokens, TokenPayload
+from ..hooks import HookRegistry
+from ..ports.provider import AuthProvider
+from ..ports.repositories import (
+    IdentityRepository,
+    PermissionRepository,
+    RoleRepository,
+    SessionRepository,
+    UserRepository,
+)
+from ..ports.strategy import TokenStrategy
+from ..providers.password import PasswordProvider
+from ..strategies.jwt import JWTStrategy
+from ..utils.passwords import PasswordHasher, default_hasher
+from ..utils.time import is_expired, now_exp
+from .identity import CreateUser, IdentityService
 
 
-class AuthService(Generic[UserT, PK, IdentityT, SessionT]):
+class AuthService(Generic[UserT, PK]):
+    """Login, refresh, logout and access checks.
+
+    Only settings and users are required. Every other argument turns on a feature.
+    """
+
     def __init__(
         self,
-        token_svc: TokenService[PK],
-        identity_svc: IdentityService[UserT, PK, IdentityT],
-        session_svc: SessionService[SessionT, PK] | None = None,
-        authz_svc: AuthorizationService[UserT, PK] | None = None,
+        settings: FastAuthSettings,
+        users: UserRepository[UserT, PK],
+        *,
         providers: list[AuthProvider] | None = None,
-        hooks: HookRegistry | None = None,
+        sessions: SessionRepository | None = None,
+        identities: IdentityRepository | None = None,
+        roles: RoleRepository[PK] | None = None,
+        permissions: PermissionRepository[PK] | None = None,
+        access_strategy: TokenStrategy | None = None,
+        refresh_strategy: TokenStrategy | None = None,
+        parse_id: Callable[[str], PK] = uuid.UUID,
+        hasher: PasswordHasher = default_hasher,
     ):
-        self._token_svc = token_svc
-        self._identity_svc = identity_svc
-        self._session_svc = session_svc
-        self._authz_svc = authz_svc
-        self._providers = {p.provider_name: p for p in providers} if providers else {}
-        self._hooks = hooks or HookRegistry()
+        """
+        :param providers: login methods in addition to the password
+        :param sessions: server side sessions, makes logout work with JWT tokens
+        :param identities: external accounts, required for OAuth
+        :param access_strategy: JWT by default
+        :param refresh_strategy: same as access_strategy by default
+        :param parse_id: converts the user id from a token, use int for integer ids
+        """
+        self.settings = settings
+        self.users = users
+        self.hasher = hasher
+        self.hooks = HookRegistry()  # replaced by FastAuth.hooks
+        self.identities = (
+            IdentityService(settings, users, identities, hasher) if identities else None
+        )
+        self._sessions = sessions
+        self._roles = roles
+        self._permissions = permissions
+        self._access_strategy = access_strategy or JWTStrategy(settings)
+        self._refresh_strategy = refresh_strategy or self._access_strategy
+        self._parse_id = parse_id
+
+        password = PasswordProvider(
+            users,
+            hasher,
+            login_field=settings.USER_LOGIN_FIELD,
+            password_field=settings.USER_PASSWORD_FIELD,
+        )
+        self._providers: dict[str, AuthProvider] = {
+            p.provider_name: p for p in [password, *(providers or [])]
+        }
+
+    def get_provider(self, name: str) -> AuthProvider:
+        if name not in self._providers:
+            raise NotFound(f"Login provider {name} not found")
+        return self._providers[name]
 
     async def login(
         self,
         credentials: Any,
-        provider_name: str,
+        provider_name: str = "password",
         *,
-        extra_scopes: list[str] | None = None,
-        extra_claims: dict[str, Any] | None = None,
-        create_user_callback: Callable[[IdentityData], Awaitable[UserT]] | None = None,
+        scopes: list[str] | None = None,
+        claims: dict[str, Any] | None = None,
+        create_user: CreateUser | None = None,
     ) -> IssuedTokens:
-        provider = self._get_provider(provider_name)
-        identity_data = await provider.authenticate(credentials)
-        user, identity, _ = await self._identity_svc.resolve_user(
-            identity_data, create_user_callback
-        )
-        self._identity_svc.assert_active(user)
-        session = await self._open_session(user.id)
-        tokens = await self._token_svc.issue(
-            user.id, session.id if session else None, extra_scopes, extra_claims
-        )
-        await self._hooks.emit("on_login", tokens, user, identity, session)
-        return tokens
-
-    async def logout(self, access_token: str, refresh_token: str | None = None) -> None:
-        # Verify to get session_id — even expired tokens should be revocable
-        # so we catch TokenExpired and extract payload anyway
-        payload = await self._soft_verify_access(access_token)
-        await self._token_svc.revoke_access(access_token)
-
-        if refresh_token and self._token_svc.has_refresh:
-            await self._token_svc.revoke_refresh(refresh_token)
-
-        if self._session_svc and payload.session_id:
-            await self._session_svc.revoke(payload.session_id)
-
-        await self._hooks.emit("on_logout", payload)
-
-    async def refresh(self, refresh_token: str) -> IssuedTokens:
-        payload = await self._token_svc.verify_refresh(refresh_token)
-        if await self._token_svc.is_refresh_revoked(refresh_token):
-            raise TokenRevoked("Refresh token has been revoked")
-
-        if self._session_svc and payload.session_id:
-            await self._session_svc.validate(payload.session_id)
-
-        await self._identity_svc.get_active_user(payload.sub)
-        await self._token_svc.revoke_refresh(refresh_token)
-        tokens = await self._token_svc.issue(
-            user_id=payload.sub, session_id=payload.session_id
-        )
-        await self._hooks.emit("on_refresh", tokens)
-        return tokens
-
-    async def get_security_context(self, access_token: str) -> SecurityContext:
-        payload = await self._token_svc.verify_access(access_token)
-        if await self._token_svc.is_access_revoked(access_token):
-            raise TokenRevoked("Access token has been revoked")
-
-        if self._session_svc and payload.session_id:
-            await self._session_svc.validate(payload.session_id)
-
-        if self._authz_svc is not None:
-            ctx = await self._authz_svc.build_security_context(
-                payload, session_id=payload.session_id
+        data = await self.get_provider(provider_name).authenticate(credentials)
+        identity, created = None, False
+        if data.user_id is not None:
+            user = await self.users.get(self._parse_id(str(data.user_id)))
+        elif self.identities is not None:
+            user, identity, created = await self.identities.resolve_user(
+                data, create_user
             )
         else:
-            ctx = SecurityContext(
-                principal=Principal(id=payload.sub),
-                session_id=payload.session_id,
-                permissions=frozenset(payload.scopes),
-                roles=frozenset(),
+            raise DisabledFeature(
+                f"Pass identities to AuthService to use {provider_name}"
             )
-        await self._hooks.emit("on_security_context", ctx)
+
+        self._check_user(user)
+        if created:
+            await self.hooks.emit("on_register", user, identity)
+
+        session = await self._open_session(user.id)
+        tokens = await self._issue(
+            user.id, session.id if session else None, scopes, claims
+        )
+        await self.hooks.emit("on_login", tokens, user, identity, session)
+        return tokens
+
+    async def refresh(self, refresh_token: str) -> IssuedTokens:
+        payload = await self.verify_token(refresh_token, "refresh")
+        await self._validate_session(payload)
+        user = await self.get_user(payload.sub)
+        await self._refresh_strategy.revoke(refresh_token)
+        tokens = await self._issue(
+            user.id, payload.session_id, payload.scopes, payload.claims
+        )
+        await self.hooks.emit("on_refresh", tokens)
+        return tokens
+
+    async def logout(
+        self, access_token: str | None, refresh_token: str | None = None
+    ) -> None:
+        """Never fails, so a client with expired tokens can still log out"""
+        logged_out = None
+        for token, type in ((access_token, "access"), (refresh_token, "refresh")):
+            if not token:
+                continue
+            try:
+                payload = await self.verify_token(token, type)
+            except TokenExpired as e:
+                payload = e.payload
+            except InvalidToken:
+                continue
+            await self._strategy(type).revoke(token)
+            if self._sessions and payload.session_id:
+                await self._sessions.revoke(payload.session_id)
+            logged_out = logged_out or payload
+        if logged_out:
+            await self.hooks.emit("on_logout", logged_out)
+
+    async def get_security_context(self, access_token: str) -> SecurityContext[PK]:
+        payload = await self.verify_token(access_token, "access")
+        await self._validate_session(payload)
+
+        # Not gathered: repositories share one AsyncSession, which is not
+        # concurrency safe
+        roles = await self._roles.roles_for(payload.sub) if self._roles else frozenset()
+        permissions = (
+            await self._permissions.permissions_for(payload.sub)
+            if self._permissions
+            else frozenset()
+        )
+        ctx = SecurityContext(
+            principal=Principal(id=payload.sub),
+            session_id=payload.session_id,
+            permissions=permissions | frozenset(payload.scopes),
+            roles=roles,
+        )
+        await self.hooks.emit("on_security_context", ctx)
         return ctx
 
-    async def get_oauth_redirect_url(
+    async def get_user(self, user_id: PK) -> UserT:
+        """Load a user who is allowed to log in"""
+        user = await self.users.get(user_id)
+        self._check_user(user)
+        return user
+
+    async def create_token(
         self,
-        provider_name: str,
-        redirect_uri: str,
-        state: str | None = None,
+        user_id: PK,
+        type: str,
+        lifetime: int,
+        *,
+        session_id: uuid.UUID | None = None,
         scopes: list[str] | None = None,
-    ) -> str:
-        provider = self._get_provider(provider_name)
-
-        ctx = type(
-            "Context",
-            (),
-            {"redirect_uri": redirect_uri, "state": state, "scopes": scopes},
+        claims: dict[str, Any] | None = None,
+    ) -> tuple[str, TokenPayload[PK]]:
+        iat, exp = now_exp(lifetime)
+        payload = TokenPayload(
+            sub=user_id,
+            type=type,
+            iat=iat,
+            exp=exp,
+            session_id=session_id,
+            scopes=scopes or [],
+            claims=claims or {},
         )
-        url = await provider.challenge(ctx)
-        if url is None:
-            raise DisabledFeature(
-                f"Provider {provider_name} does not support OAuth challenge"
-            )
-        return url
+        return await self._strategy(type).create(payload), payload
 
-    def _get_provider(self, provider_name: str) -> AuthProvider:
+    async def verify_token(self, token: str, type: str) -> TokenPayload[PK]:
         try:
-            return self._providers[provider_name]
-        except KeyError:
-            available = list(self._providers.keys())
-            raise DisabledFeature(
-                f"Provider {provider_name} not found, available: {available}"
-            )
+            payload = await self._strategy(type).verify(token)
+        except TokenExpired as e:
+            if e.payload is None:
+                raise
+            e.payload = self._check_payload(e.payload, type)
+            raise
+        return self._check_payload(payload, type)
+
+    def _check_payload(self, payload: TokenPayload, type: str) -> TokenPayload[PK]:
+        if payload.type != type:
+            raise InvalidToken(f"{type} token required")
+        try:
+            payload.sub = self._parse_id(str(payload.sub))
+        except ValueError as e:
+            raise InvalidToken() from e
+        return payload
+
+    def _strategy(self, type: str) -> TokenStrategy:
+        return self._refresh_strategy if type == "refresh" else self._access_strategy
+
+    async def _issue(
+        self,
+        user_id: PK,
+        session_id: uuid.UUID | None,
+        scopes: list[str] | None,
+        claims: dict[str, Any] | None,
+    ) -> IssuedTokens:
+        extra = {"session_id": session_id, "scopes": scopes, "claims": claims}
+        access = await self.create_token(
+            user_id, "access", self.settings.ACCESS_TOKEN_EXPIRE_SECONDS, **extra
+        )
+        if not self.settings.USE_REFRESH_TOKEN:
+            return IssuedTokens(*access)
+        # Keeps scopes and claims, so they survive a refresh
+        refresh = await self.create_token(
+            user_id, "refresh", self.settings.REFRESH_TOKEN_EXPIRE_SECONDS, **extra
+        )
+        return IssuedTokens(*access, *refresh)
+
+    @staticmethod
+    def _check_user(user: UserT | None) -> None:
+        if user is None or not getattr(user, "is_active", True):
+            raise AuthenticationError("User not found or inactive")
 
     async def _open_session(self, user_id: PK) -> SessionT | None:
-        if self._session_svc is None:
+        if self._sessions is None:
             return None
-        return await self._session_svc.open(user_id)
+        created_at, expires_at = now_exp(self.settings.SESSION_EXPIRE_SECONDS)
+        return await self._sessions.create(
+            {
+                "id": uuid.uuid4(),
+                "user_id": user_id,
+                "created_at": created_at,
+                "expires_at": expires_at,
+                "is_active": True,
+            }
+        )
 
-    async def _soft_verify_access(self, token: str) -> TokenPayload[PK]:
-        try:
-            return await self._token_svc.verify_access(token)
-        except TokenExpired as e:
-            # Payload is attached to the exception by JWTStrategy
-            # so we can still extract session_id for session revocation
-            if hasattr(e, "payload") and e.payload is not None:
-                return e.payload
-            raise
+    async def _validate_session(self, payload: TokenPayload[PK]) -> None:
+        if self._sessions is None:
+            return
+        # Tokens issued before sessions were enabled have no session, reject them
+        session = (
+            await self._sessions.get(payload.session_id) if payload.session_id else None
+        )
+        if session is None or not session.is_active or is_expired(session.expires_at):
+            raise SessionRevoked()

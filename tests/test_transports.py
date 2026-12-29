@@ -1,167 +1,71 @@
 import json
+
 import pytest
-from fastapi import Request
+from fastapi import Request, Response
+
+from fastauth import FastAuthSettings
 from fastauth.transports.bearer import BearerTransport
 from fastauth.transports.body import BodyTransport
 from fastauth.transports.cookie import CookieTransport
-from fastauth.conf import CookieSettings
-from fastapi import Response
-from http.cookies import SimpleCookie
 
-from fastauth.transports.query import QueryTransport
+settings = FastAuthSettings(SECRET_KEY="x" * 32)
 
 
-@pytest.mark.asyncio
-class TestBearerTransport:
-    def mock_request(self, headers: dict | None = None):
-        cls = type("Request", (), {"headers": headers or {}})
-        return cls
+def make_request(headers=None, body=b""):
+    async def receive():
+        return {"type": "http.request", "body": body}
 
-    def get_transport(self):
-        return BearerTransport()
-
-    async def test_valid_bearer_token(self):
-        req = self.mock_request({"Authorization": "Bearer test_token"})
-        transport = self.get_transport()
-
-        response = await transport.extract(req)
-        assert response is not None
-        assert response == "test_token"
-
-    async def test_invalid_bearer_token(self):
-        req = self.mock_request({"Authorization": "NotBearer test_token"})
-        transport = self.get_transport()
-        response = await transport.extract(req)
-        assert response is None
-
-    async def test_empty_header_token(self):
-        req = self.mock_request({"Authorization": ""})
-        transport = self.get_transport()
-        response = await transport.extract(req)
-        assert response is None
+    raw = [(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()]
+    return Request({"type": "http", "headers": raw}, receive)
 
 
 @pytest.mark.asyncio
-class TestCookieTransport:
-    def mock_request(self, cookies: dict | None = None):
-        cls = type("Request", (), {"cookies": cookies or {}})
-        return cls
-
-    def mock_response(self):
-        return Response()
-
-    def get_cookie_config(self):
-        return CookieSettings()
-
-    def get_transport(self, cookie_name: str = "cookie", max_age: int = 10):
-        return CookieTransport(
-            self.get_cookie_config(), cookie_name=cookie_name, max_age=max_age
-        )
-
-    async def test_valid_cookie_token(self):
-        req = self.mock_request({"cookie": "token"})
-        transport = self.get_transport()
-        res = await transport.extract(req)
-        assert res is not None
-        assert res == "token"
-
-    async def test_named_cookie(self):
-        req = self.mock_request({"not_cookie": "token"})
-        transport = self.get_transport()
-        res = await transport.extract(req)
-        assert res is None
-
-    async def test_empty_cookie(self):
-        req = self.mock_request({"cookie": ""})
-        transport = self.get_transport()
-        res = await transport.extract(req)
-        assert res is None
-
-    async def test_attach_cookie(self):
-        cfg = self.get_cookie_config()
-        resp = self.mock_response()
-        transport = self.get_transport()
-        res = await transport.attach(resp, "token")
-        assert res is resp
-        assert "Set-Cookie" in res.headers
-        cookie = SimpleCookie()
-        cookie.load(res.headers.get("Set-Cookie"))
-        cookie = cookie.get("cookie")
-        assert cookie.value == "token"
-        assert cookie["path"] == cfg.PATH
-        assert cookie["domain"] == "" if cfg.DOMAIN is None else cfg.DOMAIN
-
-    async def test_clear_cookie(self):
-        resp = self.mock_response()
-        transport = self.get_transport()
-        res = await transport.clear(resp)
-        assert res is resp
-        assert "Set-Cookie" in res.headers
-        cookie = SimpleCookie()
-        cookie.load(res.headers.get("Set-Cookie"))
-        cookie = cookie.get("cookie")
-        assert cookie.value == ""
+@pytest.mark.parametrize(
+    "header, token", [("Bearer abc", "abc"), ("Basic abc", None), ("", None)]
+)
+async def test_bearer(header, token):
+    request = make_request({"Authorization": header})
+    assert await BearerTransport().extract(request) == token
 
 
 @pytest.mark.asyncio
-class TestQueryTransport:
-    def mock_request(self, field: str, value: str):
-        return type(
-            "Request",
-            (Request,),
-            {"scope": {"type": "http"}, "query_params": {field: value}},
-        )
-
-    def get_transport(self, param_name: str = "token"):
-        return QueryTransport(param_name)
-
-    async def test_valid_query_token(self):
-        req = self.mock_request("token", "123")
-        transport = self.get_transport()
-        resp = await transport.extract(req)
-        assert resp == "123"
-
-    async def test_invalid_query_token(self):
-        req = self.mock_request("no_token", "123")
-        transport = self.get_transport()
-        resp = await transport.extract(req)
-        assert resp is None
+@pytest.mark.parametrize(
+    "body, token",
+    [
+        (json.dumps({"token": "abc"}).encode(), "abc"),
+        (b"{}", None),
+        (b'{"token": 1}', None),
+        (b"[]", None),
+        (b"not json", None),
+        (b"\xff", None),
+        (b"", None),
+    ],
+)
+async def test_body(body, token):
+    assert await BodyTransport("token").extract(make_request(body=body)) == token
 
 
 @pytest.mark.asyncio
-class TestBodyTransport:
-    def mock_request(self, body):
-        async def body_f(self):
-            return json.dumps(body).encode()
+async def test_cookie():
+    settings = FastAuthSettings(SECRET_KEY="x" * 32, COOKIE_PATH="/api")
+    access, refresh = CookieTransport(settings), CookieTransport(settings, refresh=True)
+    request = make_request({"Cookie": "access_token=a; refresh_token=r"})
+    assert await access.extract(request) == "a"
+    assert await refresh.extract(request) == "r"
+    assert await access.extract(make_request()) is None
 
-        return type(
-            "Request",
-            (),
-            {"headers": {"Content-Type": "application/json"}, "body": body_f},
-        )()
-
-    def get_transport(self, field_name: str):
-        return BodyTransport(field_name)
-
-    async def test_valid_body_token(self):
-        req = self.mock_request({"token": "123"})
-        transport = self.get_transport("token")
-        resp = await transport.extract(req)
-        assert resp == "123"
-
-    async def test_invalid_body_token(self):
-        req = self.mock_request({})
-        transport = self.get_transport("token")
-        resp = await transport.extract(req)
-        assert resp is None
+    response = Response()
+    await access.attach(response, "a")
+    await refresh.clear(response)
+    attached, cleared = response.headers.getlist("set-cookie")
+    assert attached.startswith("access_token=a;") and "Max-Age=900" in attached
+    assert cleared.startswith('refresh_token="";') and "Max-Age=0" in cleared
+    for cookie in (attached, cleared):
+        # A browser only clears a cookie with the same path
+        for flag in ("HttpOnly", "Secure", "SameSite=lax", "Path=/api"):
+            assert flag in cookie
 
 
-def test_cookie_settings_ignore_shell_path(monkeypatch):
+def test_settings_ignore_shell_path(monkeypatch):
     monkeypatch.setenv("PATH", "/usr/bin")
-    assert CookieSettings().PATH == "/"
-
-
-@pytest.mark.asyncio
-async def test_default_cookie_is_not_expired():
-    response = await CookieTransport(CookieSettings(), "c").attach(Response(), "t")
-    assert "max-age" not in response.headers["set-cookie"].lower()
+    assert FastAuthSettings(SECRET_KEY="x" * 32).COOKIE_PATH == "/"

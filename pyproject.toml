@@ -8,10 +8,10 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
-    "argon2-cffi>=25.1.0",
     "fastapi>=0.136.3",
-    "orjson>=3.11.9",
+    "pwdlib[argon2,bcrypt]>=0.2.1",
     "pydantic-settings>=2.14.1",
+    "pyjwt>=2.10.1",
 ]
 license = "MIT"
 keywords = [
@@ -68,6 +68,5 @@ docs = [
 
 [project.optional-dependencies]
 oauth = ["httpx_oauth"]
-jwt = ["pyjwt"]
 redis = ["redis"]
-sqlalchemy = ["sqlalchemy"]
+sqlalchemy = ["sqlalchemy[asyncio]>=2.0.41"]

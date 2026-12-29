@@ -8,10 +8,9 @@ import pytest_asyncio
 from fastapi import Depends, FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-from sqlalchemy.orm import DeclarativeBase, Mapped, relationship
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
-from fastauth import FastAuth, FastAuthSettings
-from fastauth.conf import CookieSettings, JWTSettings, OAuthProviderSettings
+from fastauth import AuthService, FastAuth, FastAuthError, FastAuthSettings
 from fastauth.contrib.sqlalchemy.models import (
     BaseIdentityMixin,
     BasePermissionMixin,
@@ -33,20 +32,12 @@ from fastauth.contrib.sqlalchemy.repositories import (
     SAUserRepository,
 )
 from fastauth.contrib.sqlalchemy.strategy import SAStrategy
-from fastauth.core.exceptions import FastAuthError
-from fastauth.integration.routers.auth_router import get_auth_router
-from fastauth.integration.routers.oauth import get_oauth_router
-from fastauth.providers.oauth import create_oauth_provider
-from fastauth.providers.password import PasswordProvider
-from fastauth.services.auth import AuthService
-from fastauth.services.authorization import AuthorizationService
-from fastauth.services.identity import IdentityService
-from fastauth.services.session import SessionService
-from fastauth.services.token import TokenConfig, TokenService
-from fastauth.strategies.jwt import JWTStrategy
+from fastauth.providers.oauth import OAuthProvider
+from fastauth.routes import get_auth_router
+from fastauth.routes.oauth import get_oauth_router
 from fastauth.transports.bearer import BearerTransport
 from fastauth.transports.cookie import CookieTransport
-from fastauth.utils.passwords import Argon2Hasher
+from fastauth.utils.passwords import default_hasher
 
 
 class Base(DeclarativeBase):
@@ -78,7 +69,7 @@ class Role(BaseRoleMixin, Base):
 class User(BaseUUIDUserMixin, Base):
     email: Mapped[str]
     hashed_password: Mapped[str | None]
-    is_active: Mapped[bool]
+    is_active: Mapped[bool] = mapped_column(default=True)
     roles: Mapped[list[Role]] = relationship(secondary=UserRole.__table__)
     extra_permissions: Mapped[list[Permission]] = relationship(
         secondary=UserPermission.__table__
@@ -127,9 +118,6 @@ class Permissions(SAPermissionRepository):
 class FakeGoogle:
     name = "google"
 
-    def __init__(self, client_id, client_secret):
-        pass
-
     async def get_authorization_url(self, redirect_uri, state, scope):
         return f"https://idp/auth?redirect_uri={redirect_uri}&state={state}"
 
@@ -141,8 +129,7 @@ class FakeGoogle:
 
 
 settings = FastAuthSettings(
-    jwt=JWTSettings(JWT_SECRET_KEY="test-secret-key-that-is-32-bytes-long"),
-    oauth={"google": OAuthProviderSettings(CLIENT_ID="id", CLIENT_SECRET="secret")},
+    SECRET_KEY="test-secret-key-that-is-32-bytes-long", AUTOREGISTER_USER=True
 )
 
 
@@ -160,20 +147,11 @@ async def user(sessionmaker):
     async with sessionmaker() as db:
         user = User(
             email="user@example.com",
-            hashed_password=Argon2Hasher().hash("pass"),
-            is_active=True,
+            hashed_password=default_hasher.hash("pass"),
             roles=[Role(name="editor", permissions=[Permission(code="post:edit")])],
             extra_permissions=[Permission(code="post:pin")],
         )
         db.add(user)
-        await db.flush()
-        await Identities(db).create(
-            {
-                "user_id": user.id,
-                "provider": "password",
-                "provider_user_id": str(user.id),
-            }
-        )
         await db.commit()
         return user
 
@@ -200,41 +178,27 @@ def app(sessionmaker, transport, strategy):
                 raise
 
     def get_auth_service(db=Depends(get_db)):  # sync on purpose
-        tokens = (
-            JWTStrategy(settings.jwt, uuid.UUID)
-            if strategy == "jwt"
-            else SAStrategy(Tokens(db))
-        )
-        users = Users(db)
         return AuthService(
-            TokenService(TokenConfig(tokens, 60), TokenConfig(tokens, 600)),
-            IdentityService(users, Identities(db), autoregister=True),
-            SessionService(Sessions(db), 600),
-            AuthorizationService(Roles(db), Permissions(db)),
-            [PasswordProvider(users), create_oauth_provider(FakeGoogle, settings)],
+            settings,
+            Users(db),
+            providers=[OAuthProvider(FakeGoogle())],
+            sessions=Sessions(db),
+            identities=Identities(db),
+            roles=Roles(db),
+            permissions=Permissions(db),
+            access_strategy=SAStrategy(Tokens(db)) if strategy == "database" else None,
         )
 
-    if transport == "bearer":
-        transports = BearerTransport()
-    else:
-        transports = (
-            CookieTransport(CookieSettings(), "access_token", 60),
-            CookieTransport(CookieSettings(), "refresh_token", 600),
-        )
-    security = FastAuth(settings, get_auth_service, transports=transports)
-
-    async def create_user(data):
-        async with sessionmaker() as db:
-            user = await Users(db).create(
-                {"email": data.meta_data["email"], "is_active": True}
-            )
-            await db.commit()
-            return user
+    security = FastAuth(
+        settings,
+        get_auth_service,
+        BearerTransport() if transport == "bearer" else CookieTransport(settings),
+    )
 
     app = FastAPI()
     FastAuthError.register(app)
     app.include_router(get_auth_router(security))
-    app.include_router(get_oauth_router(security, create_user_callback=create_user))
+    app.include_router(get_oauth_router(security))
 
     @app.get("/ctx")
     async def ctx(ctx=security.authenticated()):
@@ -247,6 +211,18 @@ def app(sessionmaker, transport, strategy):
     @app.get("/edit")
     async def edit(_=security.require_permission("post:edit")):
         return "ok"
+
+    @app.get("/any")
+    async def any_of(_=security.require_permission("no", "post:pin", any_of=True)):
+        return "ok"
+
+    @app.get("/all")
+    async def all_of(_=security.require_permission("no", "post:pin")):
+        return "ok"
+
+    @app.get("/me")
+    async def me(user: User = security.current_user()):
+        return user.email
 
     @app.get("/admin")
     async def admin(_=security.require_role("admin")):
@@ -321,7 +297,10 @@ async def test_login_protected_refresh_logout(client, user):
         "permissions": ["post:edit", "post:pin"],
     }
     assert (await client.get("/edit")).status_code == 200
+    assert (await client.get("/any")).status_code == 200
+    assert (await client.get("/all")).status_code == 403
     assert (await client.get("/admin")).status_code == 403
+    assert (await client.get("/me")).json() == user.email
 
     old_access = client.tokens["access_token"]
     assert (await client.refresh()).status_code == 200
@@ -353,6 +332,7 @@ async def test_inactive_user(client, user, sessionmaker):
     async with sessionmaker() as db:
         (await db.get(User, user.id)).is_active = False
         await db.commit()
+    assert (await client.get("/me")).status_code == 401
     assert (await client.refresh()).status_code == 401
     assert (await client.login()).status_code == 401
 
@@ -397,3 +377,27 @@ async def test_oauth_state_is_bound_to_browser(client):
         "/auth/oauth/google/callback", params={"code": "c", "state": state}
     )
     assert callback.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_unknown_oauth_provider(client):
+    for name in ("github", "password"):
+        response = await client.http.get(f"/auth/oauth/{name}/redirect")
+        assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_logout_with_expired_access_token(client, user):
+    """The refresh token is enough to close the session"""
+    await client.login()
+    access = client.tokens["access_token"]
+    client.http.cookies.delete("access_token") if client.http.cookies else None
+    client.tokens.pop("access_token")
+    kw = {"json": client.tokens} if client.transport == "bearer" else {}
+    response = await client.http.post("/auth/logout", **kw)
+    assert response.status_code == 204
+    assert (await client.get("/ctx", access)).status_code == 401
+
+
+def test_openapi_has_security_scheme(app):
+    assert app.openapi()["components"]["securitySchemes"]

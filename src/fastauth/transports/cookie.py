@@ -1,45 +1,33 @@
 from fastapi import Request, Response
-from ..conf import CookieSettings
 from fastapi.security import APIKeyCookie
+
+from ..conf import FastAuthSettings
 
 
 class CookieTransport:
     in_body = False
 
-    def __init__(
-        self,
-        cookie_config: CookieSettings,
-        cookie_name: str,
-        max_age: int | None = None,
-    ):
-        self._cookie = APIKeyCookie(name=cookie_name, auto_error=False)
-        self.config = cookie_config
-        self._max_age = max_age or self.config.MAX_AGE
-        self._cookie_name = cookie_name
+    def __init__(self, settings: FastAuthSettings, *, refresh: bool = False):
+        if refresh:
+            self._name = settings.COOKIE_REFRESH_TOKEN_NAME
+            self._max_age = settings.REFRESH_TOKEN_EXPIRE_SECONDS
+        else:
+            self._name = settings.COOKIE_ACCESS_TOKEN_NAME
+            self._max_age = settings.ACCESS_TOKEN_EXPIRE_SECONDS
+        self._options = {
+            "path": settings.COOKIE_PATH,
+            "domain": settings.COOKIE_DOMAIN,
+            "secure": settings.COOKIE_SECURE,
+            "httponly": settings.COOKIE_HTTPONLY,
+            "samesite": settings.COOKIE_SAMESITE,
+        }
+        self.scheme = APIKeyCookie(name=self._name, auto_error=False)
 
     async def extract(self, request: Request) -> str | None:
-        return await self._cookie(request)
+        return await self.scheme(request)
 
-    async def attach(self, response: Response, token: str):
-        response.set_cookie(
-            key=self._cookie_name,
-            value=str(token),
-            max_age=self._max_age,
-            path=self.config.PATH,
-            domain=self.config.DOMAIN,
-            secure=self.config.SECURE,
-            httponly=self.config.HTTPONLY,
-            samesite=self.config.SAMESITE,
-        )
-        return response
+    async def attach(self, response: Response, token: str) -> None:
+        response.set_cookie(self._name, token, max_age=self._max_age, **self._options)
 
-    async def clear(self, response: Response):
-        response.delete_cookie(
-            key=self._cookie_name,
-            path=self.config.PATH,
-            domain=self.config.DOMAIN,
-            secure=self.config.SECURE,
-            httponly=self.config.HTTPONLY,
-            samesite=self.config.SAMESITE,
-        )
-        return response
+    async def clear(self, response: Response) -> None:
+        response.delete_cookie(self._name, **self._options)

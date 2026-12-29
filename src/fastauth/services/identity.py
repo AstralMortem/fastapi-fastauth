@@ -1,118 +1,123 @@
+import secrets
 import uuid
-from ..utils.time import now
-from ..core.entities import PK, UserT, IdentityT
-from ..core.identity import IdentityData
-from ..core.exceptions import (
-    AuthenticationError,
-    AuthorizationError,
-    UserNotFound,
-    DisabledFeature,
-    BadRequest,
-    IdentityNotFound,
-)
-from ..ports.repositories import IdentityRepository, UserRepository
 from typing import Awaitable, Callable, Generic
+
+from ..conf import FastAuthSettings
+from ..core.entities import PK, IdentityT, UserT
+from ..core.exceptions import (
+    AuthorizationError,
+    BadRequest,
+    DisabledFeature,
+    IdentityNotFound,
+    UserNotFound,
+)
+from ..core.identity import IdentityData
+from ..ports.repositories import IdentityRepository, UserRepository
+from ..utils.passwords import PasswordHasher, default_hasher
+from ..utils.time import now
+
+CreateUser = Callable[[IdentityData], Awaitable[UserT]]
 
 
 class IdentityService(Generic[UserT, PK, IdentityT]):
+    """External accounts (OAuth) linked to users"""
+
     def __init__(
         self,
-        user_repo: UserRepository[UserT, PK],
-        identity_repo: IdentityRepository[IdentityT, PK],
-        autoregister: bool = False,
+        settings: FastAuthSettings,
+        users: UserRepository[UserT, PK],
+        identities: IdentityRepository[IdentityT, PK],
+        hasher: PasswordHasher = default_hasher,
     ):
-        self._user_repo = user_repo
-        self._identity_repo = identity_repo
-        self._autoregister = autoregister
+        self._settings = settings
+        self._users = users
+        self._identities = identities
+        self._hasher = hasher
 
     async def resolve_user(
-        self,
-        identity_data: IdentityData,
-        create_user: Callable[[IdentityData], Awaitable[UserT]] | None = None,
+        self, data: IdentityData, create_user: CreateUser | None = None
     ) -> tuple[UserT, IdentityT, bool]:
-        was_created = False
-        identity = await self._identity_repo.get_by_provider(
-            identity_data.provider, identity_data.provider_user_id
+        """Return (user, identity, was the user created)"""
+        identity = await self._identities.get_by_provider(
+            data.provider, data.provider_user_id
         )
         if identity is not None:
-            if identity_data.meta_data:
-                identity = await self._identity_repo.update(
-                    identity, {"meta_data": identity_data.meta_data}
+            if data.meta_data:
+                identity = await self._identities.update(
+                    identity, {"meta_data": data.meta_data}
                 )
-            user = await self._user_repo.get(identity.user_id)
+            user = await self._users.get(identity.user_id)
             if user is None:
                 raise UserNotFound("Identity exists but associated user was not found")
-            return user, identity, was_created
-        if not self._autoregister:
-            raise UserNotFound(
-                "User with provided identity not found and autoregistration disabled"
-            )
+            return user, identity, False
 
-        if create_user is None:
-            raise DisabledFeature(
-                "autoregister=True, but create_user callback was not provided"
-            )
+        user = await self._find_by_email(data)
+        created = user is None
+        if user is None:
+            user = await self._create_user(data, create_user)
+        return user, await self._create_identity(user.id, data), created
 
-        user = await create_user(identity_data)
-        identity = await self._identity_repo.create(
-            {
-                "user_id": user.id,
-                "provider": identity_data.provider,
-                "provider_user_id": identity_data.provider_user_id,
-                "meta_data": identity_data.meta_data,
-                "created_at": now(),
-            }
-        )
-        was_created = True
-        return user, identity, was_created
-
-    async def attach(self, user_id: PK, identity_data: IdentityData) -> IdentityT:
-        existing = await self._identity_repo.get_by_provider(
-            identity_data.provider, identity_data.provider_user_id
+    async def attach(self, user_id: PK, data: IdentityData) -> IdentityT:
+        existing = await self._identities.get_by_provider(
+            data.provider, data.provider_user_id
         )
         if existing is not None:
-            raise BadRequest(
-                f"Identity {identity_data.provider_user_id} from provider {identity_data.provider} already attached to an account"
-            )
+            raise BadRequest(f"{data.provider} account is already attached to a user")
+        return await self._create_identity(user_id, data)
 
-        return await self._identity_repo.create(
+    async def detach(self, user: UserT, identity_id: uuid.UUID) -> None:
+        identity = await self._identities.get(identity_id)
+        if identity is None:
+            raise IdentityNotFound()
+        if identity.user_id != user.id:
+            raise AuthorizationError("Identity does not belong to this user")
+
+        has_password = getattr(user, self._settings.USER_PASSWORD_FIELD, None)
+        if not has_password and await self._identities.count_for_user(user.id) <= 1:
+            raise BadRequest("Cannot detach last identity - user would be locked out")
+        await self._identities.delete(identity)
+
+    async def list_for_user(self, user_id: PK) -> list[IdentityT]:
+        return await self._identities.list_for_user(user_id)
+
+    async def _find_by_email(self, data: IdentityData) -> UserT | None:
+        email = data.meta_data.get("email")
+        if not email or self._settings.USER_LOGIN_FIELD != "email":
+            return None
+        user = await self._users.get_by_field("email", email)
+        if user is not None and not self._settings.OAUTH_ASSOCIATE_BY_EMAIL:
+            raise BadRequest("User with this email already exists")
+        return user
+
+    async def _create_user(
+        self, data: IdentityData, create_user: CreateUser | None
+    ) -> UserT:
+        if not self._settings.AUTOREGISTER_USER:
+            raise UserNotFound("Registration with an external account is disabled")
+        if create_user is not None:
+            return await create_user(data)
+        if (
+            not data.meta_data.get("email")
+            or self._settings.USER_LOGIN_FIELD != "email"
+        ):
+            raise DisabledFeature("Pass create_user to register users without an email")
+        return await self._users.create(
             {
-                "user_id": user_id,
-                "provider": identity_data.provider,
-                "provider_user_id": identity_data.provider_user_id,
-                "meta_data": identity_data.meta_data,
-                "created_at": now(),
+                "email": data.meta_data["email"],
+                # Nobody knows it, the user can set one with a password reset
+                self._settings.USER_PASSWORD_FIELD: self._hasher.hash(
+                    secrets.token_urlsafe()
+                ),
             }
         )
 
-    async def detach(self, user_id: PK, identity_id: uuid.UUID) -> None:
-        count = await self._identity_repo.count_for_user(user_id)
-        if count <= 1:
-            raise BadRequest("Cannot detach last identity - user would be locked out")
-        identity = await self._identity_repo.get(identity_id)
-        if identity is None:
-            raise IdentityNotFound()
-        if identity.user_id != user_id:
-            raise AuthorizationError("Identity does not belong to this user")
-        await self._identity_repo.delete(identity)
-
-    async def get_active_user(self, user_id: PK) -> UserT:
-        user = await self._user_repo.get(user_id)
-        if user is None:
-            raise AuthenticationError("User not found")
-        self.assert_active(user)
-        return user
-
-    @staticmethod
-    def assert_active(user: UserT) -> None:
-        if not getattr(user, "is_active", True):
-            raise AuthenticationError("User is inactive")
-
-    async def list_for_user(self, user_id: PK) -> list[IdentityT]:
-        return await self._identity_repo.list_for_user(user_id)
-
-    async def get_by_provider(self, provider: str, provider_user_id: str) -> IdentityT:
-        identity = await self._identity_repo.get_by_provider(provider, provider_user_id)
-        if identity is None:
-            raise IdentityNotFound()
-        return identity
+    async def _create_identity(self, user_id: PK, data: IdentityData) -> IdentityT:
+        return await self._identities.create(
+            {
+                "user_id": user_id,
+                "provider": data.provider,
+                "provider_user_id": data.provider_user_id,
+                "meta_data": data.meta_data,
+                "created_at": now(),
+            }
+        )
