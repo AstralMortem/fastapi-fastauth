@@ -460,7 +460,7 @@ wheels = [
 
 [[package]]
 name = "fastapi-fastauth"
-version = "2.0.0rc1"
+version = "2.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
