@@ -1,6 +1,7 @@
 name: Build and Deploy MkDocs
 
 on:
+  workflow_dispatch:
   push:
     branches: [ master ]
   pull_request:
@@ -11,7 +12,7 @@ permissions:
 
 jobs:
   build:
-    if: "contains(github.event.head_commit.message, 'docs')"
+    if: "github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, 'docs')"
     name: Build and Deploy Documentation
     runs-on: ubuntu-latest
 
