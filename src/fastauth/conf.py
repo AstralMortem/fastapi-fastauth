@@ -15,6 +15,9 @@ class FastAuthSettings(BaseSettings):
     # Refreshing does not prolong the session, users log in again after this time
     SESSION_EXPIRE_SECONDS: int = 60 * 60 * 24 * 30
 
+    # Shown in the authenticator app
+    TOTP_ISSUER: str = "FastAuth"
+
     USER_LOGIN_FIELD: str = "email"
     USER_PASSWORD_FIELD: str = "hashed_password"
     # Users with is_verified=False cannot log in

@@ -3,7 +3,12 @@ import secrets
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 
-from ..core.exceptions import AuthenticationError, InvalidToken, NotFound
+from ..core.exceptions import (
+    AuthenticationError,
+    InvalidToken,
+    NotFound,
+    TwoFactorRequired,
+)
 from ..core.token import TokenPayload
 from ..fastauth import FastAuth
 from ..providers.oauth import OAuthCredentials, OAuthProvider
@@ -91,8 +96,12 @@ def get_oauth_router(
             raise AuthenticationError(f"OAuth provider error: {error}")
 
         credentials = OAuthCredentials(code, _get_redirect_uri(oauth, request))
-        tokens = await service.login(credentials, provider, create_user=create_user)
-        response = await security.login_response(tokens)
+        try:
+            tokens = await service.login(credentials, provider, create_user=create_user)
+            response = await security.login_response(tokens)
+        except TwoFactorRequired as e:
+            # Returned, because an exception would roll back the database session
+            response = e.to_response()
         response.delete_cookie(STATE_COOKIE)
         return response
 

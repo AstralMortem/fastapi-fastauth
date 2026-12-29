@@ -38,6 +38,13 @@ class BaseIntUserMixin(BaseUserMixin[int]):
     )  # type: ignore
 
 
+class TwoFactorUserMixin:
+    totp_secret: Mapped[str | None]
+    totp_enabled: Mapped[bool] = mapped_column(default=False)
+    totp_last_counter: Mapped[int] = mapped_column(default=0)
+    totp_failures: Mapped[int] = mapped_column(default=0)
+
+
 class RelatedUUIDUserMixin:
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE")
@@ -63,8 +70,10 @@ class BaseSessionMixin(Generic[PK]):
         expires_at: datetime | None
         created_at: datetime
         is_active: bool
+        refresh_jti: uuid.UUID | None
     else:
         id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)  # type: ignore
+        refresh_jti: Mapped[uuid.UUID | None]
         expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
         created_at: Mapped[datetime] = mapped_column(
             DateTime(timezone=True), server_default=func.now()

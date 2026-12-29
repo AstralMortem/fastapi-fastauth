@@ -11,7 +11,7 @@ from fastauth.core.entities import (
     RoleT,
     PermissionT,
 )
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from .models import BaseTokenMixin
 
 T = TypeVar("T")
@@ -74,6 +74,16 @@ class SASessionRepository(
         if session is not None:
             session.is_active = False
             await self.session.flush()
+
+    async def rotate(
+        self, session_id: uuid.UUID, old_jti: uuid.UUID, new_jti: uuid.UUID
+    ) -> bool:
+        result = await self.session.execute(
+            update(self.model)
+            .where(self.model.id == session_id, self.model.refresh_jti == old_jti)
+            .values(refresh_jti=new_jti)
+        )
+        return result.rowcount == 1
 
     async def list_for_user(self, user_id: PK) -> list[SessionT]:
         qs = select(self.model).filter_by(user_id=user_id, is_active=True)

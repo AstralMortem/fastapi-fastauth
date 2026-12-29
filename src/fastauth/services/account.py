@@ -26,6 +26,10 @@ class AccountService(Generic[UserT, PK]):
             "is_superuser",
             "roles",
             "extra_permissions",
+            "totp_secret",
+            "totp_enabled",
+            "totp_last_counter",
+            "totp_failures",
             self._settings.USER_PASSWORD_FIELD,
         }
 

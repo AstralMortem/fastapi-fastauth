@@ -23,6 +23,13 @@ from fastauth.contrib.sqlalchemy.models import (
     RBACUserMixin,
     RelatedIntUserMixin,
 )
+from fastauth.contrib.sqlalchemy.repositories import (
+    SAUserRepository,
+    SASessionRepository,
+    SAIdentityRepository,
+    SARoleRepository,
+    SAPermissionRepository,
+)
 
 
 class Base(DeclarativeBase):
@@ -67,19 +74,6 @@ class RolePermissionRel(BaseRolePermissionRelMixin, Base):
 
 class UserPermissionRel(RelatedIntUserMixin, BaseUserExtraPermissionMixin[int], Base):
     pass
-
-
-# =========================================================
-# 2. IMPORT YOUR REPOSITORIES HERE
-# =========================================================
-
-from fastauth.contrib.sqlalchemy.repositories import (
-    SAUserRepository,
-    SASessionRepository,
-    SAIdentityRepository,
-    SARoleRepository,
-    SAPermissionRepository,
-)
 
 
 # =========================================================

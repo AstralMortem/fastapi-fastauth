@@ -26,6 +26,7 @@ class SessionProtocol(Protocol[PK]):
     created_at: datetime
     expires_at: datetime | None
     is_active: bool
+    refresh_jti: uuid.UUID | None  # the only refresh token that is still valid
 
 
 class RoleProtocol(Protocol[PermissionT]):

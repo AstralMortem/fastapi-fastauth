@@ -14,6 +14,20 @@ class HookRegistry:
         self._hooks[event].append(fn)
         return fn
 
+    def before_login(self, fn: Hook) -> Hook:
+        """(provider name, credentials), raise TooManyRequests to limit attempts.
+
+        Two-factor codes are checked as provider "totp" with the user id as login.
+        """
+        return self._register("before_login", fn)
+
+    def on_login_failed(self, fn: Hook) -> Hook:
+        """(provider name, credentials, error).
+
+        Do not write to the request's database session here, it is rolled back.
+        """
+        return self._register("on_login_failed", fn)
+
     def on_login(self, fn: Hook) -> Hook:
         """(tokens, user, identity or None, session or None)"""
         return self._register("on_login", fn)

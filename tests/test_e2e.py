@@ -1,6 +1,7 @@
 """Real app, real routers, real database. Nothing is mocked except the OAuth provider."""
 
 import uuid
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -22,6 +23,7 @@ from fastauth.contrib.sqlalchemy.models import (
     BaseUserRoleRelMixin,
     BaseUUIDUserMixin,
     RelatedUUIDUserMixin,
+    TwoFactorUserMixin,
 )
 from fastauth.contrib.sqlalchemy.repositories import (
     SAIdentityRepository,
@@ -32,11 +34,14 @@ from fastauth.contrib.sqlalchemy.repositories import (
     SAUserRepository,
 )
 from fastauth.contrib.sqlalchemy.strategy import SAStrategy
+from fastauth.core.exceptions import TooManyRequests
 from fastauth.providers.oauth import OAuthProvider
 from fastauth.routes import (
     get_auth_router,
     get_reset_password_router,
+    get_sessions_router,
     get_signup_router,
+    get_two_factor_router,
     get_users_router,
     get_verification_router,
 )
@@ -44,6 +49,7 @@ from fastauth.routes.oauth import get_oauth_router
 from fastauth.schemas import BaseUserCreate, BaseUserRead, BaseUserUpdate
 from fastauth.transports.bearer import BearerTransport
 from fastauth.transports.cookie import CookieTransport
+from fastauth.utils import totp
 from fastauth.utils.passwords import default_hasher
 
 
@@ -73,7 +79,7 @@ class Role(BaseRoleMixin, Base):
     )
 
 
-class User(BaseUUIDUserMixin, Base):
+class User(TwoFactorUserMixin, BaseUUIDUserMixin, Base):
     email: Mapped[str]
     hashed_password: Mapped[str | None]
     is_active: Mapped[bool] = mapped_column(default=True)
@@ -222,6 +228,7 @@ def app(sessionmaker, transport, strategy):
 
     app = FastAPI()
     app.state.sent = sent = {}
+    app.state.security = security
 
     @security.hooks.on_verification_requested
     async def send_verification(user, token):
@@ -238,6 +245,8 @@ def app(sessionmaker, transport, strategy):
     app.include_router(get_users_router(security, UserRead, UserUpdate))
     app.include_router(get_verification_router(security))
     app.include_router(get_reset_password_router(security))
+    app.include_router(get_sessions_router(security))
+    app.include_router(get_two_factor_router(security))
 
     @app.get("/ctx")
     async def ctx(ctx=security.authenticated()):
@@ -528,3 +537,121 @@ async def test_password_reset(client, app, user):
     # The token works only once
     response = await client.http.post("/auth/reset-password", json=body)
     assert response.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_reused_refresh_token_closes_session(client, user):
+    await client.login()
+    stolen = client.tokens["refresh_token"]
+    assert (await client.refresh()).status_code == 200
+    latest = dict(client.tokens)
+
+    assert (await client.refresh(stolen)).status_code == 401
+    # The app rolls back on exceptions, the session must be closed anyway
+    assert (await client.get("/ctx", latest["access_token"])).status_code == 401
+    assert (await client.refresh(latest["refresh_token"])).status_code == 401
+    assert (await client.login()).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_sessions(client, user, sessionmaker):
+    await client.login()
+    first = client.tokens["access_token"]
+    await client.login()
+    second = client.tokens["access_token"]
+
+    sessions = (await client.get("/auth/sessions", second)).json()
+    assert sorted(s["current"] for s in sessions) == [False, True]
+
+    async with sessionmaker() as db:
+        other = await Users(db).create({"email": "other@example.com"})
+        foreign = await Sessions(db).create({"user_id": other.id, "is_active": True})
+        await db.commit()
+    url = f"/auth/sessions/{foreign.id}"
+    assert (await client.request("DELETE", url, second)).status_code == 404
+
+    [old] = [s["id"] for s in sessions if not s["current"]]
+    response = await client.request("DELETE", f"/auth/sessions/{old}", second)
+    assert response.status_code == 204
+    assert (await client.get("/ctx", first)).status_code == 401
+    assert (await client.get("/ctx", second)).status_code == 200
+
+    response = await client.request("DELETE", "/auth/sessions", second)
+    assert response.status_code == 204
+    assert (await client.get("/ctx", second)).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_hooks(client, app, user):
+    failed = []
+
+    @app.state.security.hooks.before_login
+    async def limit(provider, credentials):
+        if failed.count(credentials.login) >= 2:
+            raise TooManyRequests()
+
+    @app.state.security.hooks.on_login_failed
+    async def count(provider, credentials, error):
+        failed.append(credentials.login)
+
+    for status in (401, 401, 429):
+        assert (await client.login(password="wrong")).status_code == status
+    assert (await client.login()).status_code == 429
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """Time steps of the authenticator app"""
+    state = SimpleNamespace(counter=1000)
+    monkeypatch.setattr(totp, "current_counter", lambda: state.counter)
+    return state
+
+
+async def enable_two_factor(client, clock):
+    await client.login()
+    setup = (await client.request("POST", "/auth/2fa/setup")).json()
+    assert setup["secret"] in setup["uri"]
+    body = {"code": totp.code_at(setup["secret"], clock.counter)}
+    response = await client.request("POST", "/auth/2fa/enable", json=body)
+    assert response.status_code == 204
+    clock.counter += 1
+    return setup["secret"]
+
+
+@pytest.mark.asyncio
+async def test_two_factor_login(client, user, clock):
+    secret = await enable_two_factor(client, clock)
+
+    response = await client.login()
+    assert response.status_code == 401
+    token = response.json()["two_factor_token"]
+    assert (await client.get("/ctx", token)).status_code == 401
+
+    body = {"token": token, "code": totp.code_at(secret, clock.counter)}
+    response = await client.http.post("/auth/2fa/login", json=body)
+    assert client.save(response).status_code == 200
+    assert (await client.get("/ctx")).status_code == 200
+    # The code works only once
+    assert (await client.http.post("/auth/2fa/login", json=body)).status_code == 401
+
+    clock.counter += 1
+    body = {"code": totp.code_at(secret, clock.counter)}
+    response = await client.request("POST", "/auth/2fa/disable", json=body)
+    assert response.status_code == 204
+    assert (await client.login()).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_two_factor_locks_after_failures(client, user, clock):
+    secret = await enable_two_factor(client, clock)
+    token = (await client.login()).json()["two_factor_token"]
+
+    async def attempt(code):
+        body = {"token": token, "code": code}
+        return (await client.http.post("/auth/2fa/login", json=body)).status_code
+
+    for _ in range(5):
+        assert await attempt("wrong") == 401
+    assert await attempt(totp.code_at(secret, clock.counter)) == 401
+    clock.counter += 11
+    assert await attempt(totp.code_at(secret, clock.counter)) == 200

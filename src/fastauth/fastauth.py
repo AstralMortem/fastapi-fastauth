@@ -13,6 +13,7 @@ from .ports.permissions import PermissionMatcher
 from .ports.transport import TokenTransport
 from .services.account import AccountService
 from .services.auth import AuthService
+from .services.two_factor import TwoFactorService
 from .transports.body import BodyTransport
 from .transports.cookie import CookieTransport
 
@@ -48,7 +49,11 @@ class FastAuth(Generic[UserT, PK]):
         async def account_dep(service: AuthService = Depends(service_dep)):
             return AccountService(service)
 
+        async def two_factor_dep(service: AuthService = Depends(service_dep)):
+            return TwoFactorService(service)
+
         self._service_dep = service_dep
+        self._two_factor_dep = two_factor_dep
         self._account_dep = account_dep
 
     @property
@@ -58,6 +63,10 @@ class FastAuth(Generic[UserT, PK]):
     @property
     def Account(self) -> AccountService:
         return Depends(self._account_dep)
+
+    @property
+    def TwoFactor(self) -> TwoFactorService:
+        return Depends(self._two_factor_dep)
 
     def authenticated(self) -> SecurityContext[PK]:
         """Any valid access token. Does not load the user, see current_user()"""

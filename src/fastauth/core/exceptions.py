@@ -81,6 +81,32 @@ class SessionRevoked(AuthenticationError):
     message = "Session expired or revoked"
 
 
+class RefreshTokenReused(SessionRevoked):
+    message = "Refresh token was already used, please log in again"
+
+
+class TwoFactorRequired(AuthenticationError):
+    message = "Two-factor code required"
+
+    def __init__(self, token: str):
+        super().__init__()
+        self.token = token
+
+    def to_dict(self):
+        return {**super().to_dict(), "two_factor_token": self.token}
+
+
+class InvalidTwoFactorCode(AuthenticationError):
+    message = "Invalid two-factor code"
+
+
+class TooManyRequests(FastAuthError):
+    """Raise it from the before_login hook"""
+
+    status_code = status.HTTP_429_TOO_MANY_REQUESTS
+    message = "Too many attempts, try again later"
+
+
 class InvalidToken(AuthenticationError):
     message = "Invalid token"
 

@@ -1,7 +1,11 @@
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
-from ..core.exceptions import AuthenticationError
+from ..core.exceptions import (
+    AuthenticationError,
+    RefreshTokenReused,
+    TwoFactorRequired,
+)
 from ..fastauth import FastAuth
 from ..services.auth import AuthService
 
@@ -34,7 +38,12 @@ def get_auth_router(
 
     @router.post("/login", response_model=TokenResponse)
     async def login(body: login_body, service: AuthService = security.Service):
-        return await security.login_response(await service.login(body, provider))
+        try:
+            tokens = await service.login(body, provider)
+        except TwoFactorRequired as e:
+            # Returned, because an exception would roll back the database session
+            return e.to_response()
+        return await security.login_response(tokens)
 
     if security.settings.USE_REFRESH_TOKEN:
 
@@ -43,7 +52,12 @@ def get_auth_router(
             token = await security.refresh_transport.extract(request)
             if token is None:
                 raise AuthenticationError("Refresh token required")
-            return await security.login_response(await service.refresh(token))
+            try:
+                tokens = await service.refresh(token)
+            except RefreshTokenReused as e:
+                # Returned, because an exception would roll back the closed session
+                return e.to_response()
+            return await security.login_response(tokens)
 
     @router.post(
         "/logout", status_code=204, dependencies=[Depends(security.transport.scheme)]

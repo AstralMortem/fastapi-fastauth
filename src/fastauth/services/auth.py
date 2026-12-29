@@ -9,8 +9,10 @@ from ..core.exceptions import (
     DisabledFeature,
     InvalidToken,
     NotFound,
+    RefreshTokenReused,
     SessionRevoked,
     TokenExpired,
+    TwoFactorRequired,
 )
 from ..core.token import IssuedTokens, TokenPayload
 from ..hooks import HookRegistry
@@ -28,6 +30,9 @@ from ..strategies.jwt import JWTStrategy
 from ..utils.passwords import PasswordHasher, default_hasher
 from ..utils.time import is_expired, now_exp
 from .identity import CreateUser, IdentityService
+
+
+TWO_FACTOR = "two_factor"
 
 
 class AuthService(Generic[UserT, PK]):
@@ -97,7 +102,15 @@ class AuthService(Generic[UserT, PK]):
         claims: dict[str, Any] | None = None,
         create_user: CreateUser | None = None,
     ) -> IssuedTokens:
-        data = await self.get_provider(provider_name).authenticate(credentials)
+        """Raises TwoFactorRequired if the user has to enter a code as well"""
+        provider = self.get_provider(provider_name)
+        await self.hooks.emit("before_login", provider_name, credentials)
+        try:
+            data = await provider.authenticate(credentials)
+        except AuthenticationError as e:
+            await self.hooks.emit("on_login_failed", provider_name, credentials, e)
+            raise
+
         identity, created = None, False
         if data.user_id is not None:
             user = await self.users.get(self._parse_id(str(data.user_id)))
@@ -114,20 +127,50 @@ class AuthService(Generic[UserT, PK]):
         if created:
             await self.hooks.emit("on_register", user, identity)
 
-        session = await self._open_session(user.id)
+        if getattr(user, "totp_enabled", False):
+            token, _ = await self.create_token(
+                user.id, TWO_FACTOR, 60 * 5, scopes=scopes, claims=claims
+            )
+            raise TwoFactorRequired(token)
+        return await self.complete_login(user, identity, scopes=scopes, claims=claims)
+
+    async def complete_login(
+        self,
+        user: UserT,
+        identity: Any = None,
+        *,
+        scopes: list[str] | None = None,
+        claims: dict[str, Any] | None = None,
+    ) -> IssuedTokens:
+        """Open a session and issue tokens, the user must be authenticated already"""
+        refresh_jti = uuid.uuid4()
+        session = await self._open_session(user.id, refresh_jti)
         tokens = await self._issue(
-            user.id, session.id if session else None, scopes, claims
+            user.id, session.id if session else None, refresh_jti, scopes, claims
         )
         await self.hooks.emit("on_login", tokens, user, identity, session)
         return tokens
 
     async def refresh(self, refresh_token: str) -> IssuedTokens:
+        """Each refresh token works once.
+
+        With sessions, using it again means it was stolen: the session is closed and
+        RefreshTokenReused is raised. Commit the database session in that case too.
+        """
         payload = await self.verify_token(refresh_token, "refresh")
         await self._validate_session(payload)
         user = await self.get_user(payload.sub)
-        await self._refresh_strategy.revoke(refresh_token)
+        refresh_jti = uuid.uuid4()
+        if self._sessions is None:
+            await self._refresh_strategy.revoke(refresh_token)
+        # Not revoked with sessions, to recognize a token that is used again
+        elif not await self._sessions.rotate(
+            payload.session_id, payload.jti, refresh_jti
+        ):
+            await self._sessions.revoke(payload.session_id)
+            raise RefreshTokenReused()
         tokens = await self._issue(
-            user.id, payload.session_id, payload.scopes, payload.claims
+            user.id, payload.session_id, refresh_jti, payload.scopes, payload.claims
         )
         await self.hooks.emit("on_refresh", tokens)
         return tokens
@@ -186,6 +229,7 @@ class AuthService(Generic[UserT, PK]):
         type: str,
         lifetime: int,
         *,
+        jti: uuid.UUID | None = None,
         session_id: uuid.UUID | None = None,
         scopes: list[str] | None = None,
         claims: dict[str, Any] | None = None,
@@ -194,6 +238,7 @@ class AuthService(Generic[UserT, PK]):
         payload = TokenPayload(
             sub=user_id,
             type=type,
+            jti=jti or uuid.uuid4(),
             iat=iat,
             exp=exp,
             session_id=session_id,
@@ -228,6 +273,7 @@ class AuthService(Generic[UserT, PK]):
         self,
         user_id: PK,
         session_id: uuid.UUID | None,
+        refresh_jti: uuid.UUID,
         scopes: list[str] | None,
         claims: dict[str, Any] | None,
     ) -> IssuedTokens:
@@ -239,9 +285,28 @@ class AuthService(Generic[UserT, PK]):
             return IssuedTokens(*access)
         # Keeps scopes and claims, so they survive a refresh
         refresh = await self.create_token(
-            user_id, "refresh", self.settings.REFRESH_TOKEN_EXPIRE_SECONDS, **extra
+            user_id,
+            "refresh",
+            self.settings.REFRESH_TOKEN_EXPIRE_SECONDS,
+            jti=refresh_jti,
+            **extra,
         )
         return IssuedTokens(*access, *refresh)
+
+    async def list_sessions(self, user_id: PK) -> list[SessionT]:
+        sessions = await self._require_sessions().list_for_user(user_id)
+        return [s for s in sessions if not is_expired(s.expires_at)]
+
+    async def revoke_session(self, user_id: PK, session_id: uuid.UUID) -> None:
+        session = await self._require_sessions().get(session_id)
+        if session is None or session.user_id != user_id:
+            raise NotFound("Session not found")
+        await self._sessions.revoke(session_id)
+
+    def _require_sessions(self) -> SessionRepository:
+        if self._sessions is None:
+            raise DisabledFeature("Pass sessions to AuthService to use sessions")
+        return self._sessions
 
     async def revoke_all_sessions(self, user_id: PK) -> None:
         """Log out everywhere. Does nothing if sessions are not enabled"""
@@ -257,7 +322,9 @@ class AuthService(Generic[UserT, PK]):
         ):
             raise AuthenticationError("User is not verified")
 
-    async def _open_session(self, user_id: PK) -> SessionT | None:
+    async def _open_session(
+        self, user_id: PK, refresh_jti: uuid.UUID
+    ) -> SessionT | None:
         if self._sessions is None:
             return None
         created_at, expires_at = now_exp(self.settings.SESSION_EXPIRE_SECONDS)
@@ -268,6 +335,7 @@ class AuthService(Generic[UserT, PK]):
                 "created_at": created_at,
                 "expires_at": expires_at,
                 "is_active": True,
+                "refresh_jti": refresh_jti,
             }
         )
 
